@@ -1,0 +1,98 @@
+schema = 1
+id = "studio_light"
+name = "Studio Light"
+version = "0.1.0"
+api = "0.2"
+description = "Pixel-aligned sun shadows, light shafts and a soft glow for a studio in the forest."
+
+[sky]
+file = "sky.wgsl"
+# Tilts the sun's path, so noon shadows fall beside their block instead of straight under it.
+sun_path_rotation = -35.0
+
+[material]
+file = "material.wgsl"
+files = ["light.wgsl"]
+
+[entity]
+file = "entity.wgsl"
+files = ["light.wgsl"]
+
+# 64 blocks across on 1024 texels: 1/32 block under the camera (the engine's distortion), coarser away.
+[shadow]
+resolution = 1024
+distance = 32.0
+option = "shadows"
+
+[[post]]
+file = "post/shafts.wgsl"
+files = ["light.wgsl"]
+name = "Shafts"
+output = "shafts"
+scale = 0.25
+option = "shaft_strength"
+
+[[post]]
+file = "post/glow_bright.wgsl"
+name = "Glow bright"
+output = "glow_a"
+scale = 0.25
+option = "glow_strength"
+
+[[post]]
+file = "post/glow_h.wgsl"
+files = ["post/blur.wgsl"]
+name = "Glow blur across"
+output = "glow_b"
+scale = 0.25
+option = "glow_strength"
+
+[[post]]
+file = "post/glow_v.wgsl"
+files = ["post/blur.wgsl"]
+name = "Glow blur down"
+output = "glow_a"
+scale = 0.25
+option = "glow_strength"
+
+[[post]]
+file = "post/composite.wgsl"
+files = ["light.wgsl"]
+name = "Composite"
+
+[[options]]
+id = "shadows"
+name = "Sun shadows"
+description = "Shadows of the sun and moon, one value for each pixel of a block face."
+type = "bool"
+default = true
+
+[[options]]
+id = "shaft_strength"
+name = "Light shafts"
+description = "Lit air in front of the sun. 0 turns the pass off."
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.1
+
+[[options]]
+id = "glow_strength"
+name = "Glow"
+description = "A soft halo around lamps and the brightest places. 0 turns the three passes off."
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.1
+
+[[options]]
+id = "lamp_strength"
+name = "Lamp warmth"
+description = "How warm and strong block light is."
+type = "float"
+default = 1.0
+min = 0.0
+max = 2.0
+step = 0.1
