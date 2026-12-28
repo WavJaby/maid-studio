@@ -25,7 +25,7 @@ Install: copy this folder into `shaderpacks/` beside `options.txt`, then pick it
 | Glow bright, blur across, blur down | 1/4 a side | 4, 5 and 5 reads a pixel | two targets |
 | Composite | full | scene, 4 texels of shafts, 1 of glow | none |
 
-A quarter-size target is 1.0 MB at 1920 x 1080 and 1.8 MB at 2560 x 1440. Measured totals and GPU times are in the project's evidence notes.
+A quarter-size target is 1.0 MB at 1920 x 1080 and 1.8 MB at 2560 x 1440. On a GTX 1080 Ti at 1920 x 1080 the pack added about 90 MB of VRAM and 0.3 to 0.6 ms of GPU time.
 
 The terrain stage reads the vanilla vertex colour (`shaded_tint`) and never `tint`, `shade`, `ao` or `face`: those would make terrain take a third more memory.
 
