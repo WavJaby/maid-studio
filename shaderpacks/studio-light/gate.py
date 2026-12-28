@@ -26,7 +26,7 @@ SHOTS = {
     'wide': WIDE,
     'terrace': (7.5, -56.5, 11.5, 140, 30),
     'inside': (3.6, -58.0, 2.8, 137, 18),
-    'shadow-close': (6.5, -57.6, 9.5, 149, 50),
+    'shadow-close': (2.5, -57.6, 8.4, 160, 50),
 }
 # Two poses 2 mm apart on either side of x = 8: the shadow camera changes its 8 block cell, the view barely moves.
 BORDER = {'border-a': (7.999,) + WIDE[1:], 'border-b': (8.001,) + WIDE[1:]}
