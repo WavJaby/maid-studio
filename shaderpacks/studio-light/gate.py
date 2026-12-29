@@ -1,10 +1,13 @@
-"""Gate H9: load the studio-light pack in the unmodified Horizon release, shoot the studio scene, measure.
+"""Gate H9: load the studio-light pack in unmodified Horizon, shoot the scene, measure.
 
 Usage: gate.py [--app DIR] [--work DIR]
 Prints `GATE H9 PASS` or `GATE H9 FAIL <why>`. Screenshots and measure.csv go to --work/out.
 The game home is a private one under --work, so no setting or world of another run is touched.
+Runs a hidden, muted game for some minutes; writes only under --work.
 Takes the game lock of --app, mutes the game, quits it and releases the lock.
 Windows only: memory and VRAM come from the process counters.
+
+Default: mutating
 """
 import argparse
 import csv
@@ -96,8 +99,9 @@ class Game:
             time.sleep(2)
 
     def launch(self, width, height):
+        # --offscreen: no window is shown, so the person at the PC keeps the focus
         with open(os.path.join(self.out, 'launch.txt'), 'wb') as f:
-            subprocess.run([self.ctl_exe, 'launch', '--width', str(width), '--height', str(height)],
+            subprocess.run([self.ctl_exe, 'launch', '--offscreen', '--width', str(width), '--height', str(height)],
                            stdout=f, stderr=f, env=self.env, timeout=150)
         now = self.clients()
         if len(now) != 1:
