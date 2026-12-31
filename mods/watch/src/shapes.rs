@@ -149,10 +149,10 @@ impl Shapes {
             face.template = self.template(plain);
             model.faces.push(face);
         }
-        // the game draws these as entities: no quads
-        if let Some((from, to, colour)) = furniture(block).filter(|_| model.faces.is_empty()) {
+        // the game draws a chest as an entity: no quads
+        if let Some(colour) = chest(block).filter(|_| model.faces.is_empty()) {
             let template = self.template(Template { flat: Some(colour), ..Template::default() });
-            model.faces.extend((0..6).map(|side| cuboid(side, from, to, template)));
+            model.faces.extend((0..6).map(|side| cuboid(side, [1, 0, 1], [15, 14, 15], template)));
         }
         let whole = |f: &Face| f.rect == [0, 0, CELL, CELL];
         for side in 0..6 {
@@ -204,32 +204,10 @@ fn fluid(name: &str) -> Option<(Fluid, i32)> {
     }
 }
 
-/// Corners and colour of the plain box that stands for a chest or half a bed.
-fn furniture(block: &str) -> Option<([i32; 3], [i32; 3], Rgb)> {
-    let name = block.strip_prefix("minecraft:")?;
-    if name.ends_with("chest") {
-        let colour = if name == "ender_chest" { [0x2c, 0x3e, 0x40] } else if name.contains("copper") { [0xc0, 0x6c, 0x50] } else { [0xa0, 0x70, 0x30] };
-        return Some(([1, 0, 1], [15, 14, 15], colour));
-    }
-    let dye = match name.strip_suffix("_bed")? {
-        "white" => 0xf9_fffe,
-        "orange" => 0xf9_801d,
-        "magenta" => 0xc7_4ebd,
-        "light_blue" => 0x3a_b3da,
-        "yellow" => 0xfe_d83d,
-        "lime" => 0x80_c71f,
-        "pink" => 0xf3_8baa,
-        "gray" => 0x47_4f52,
-        "light_gray" => 0x9d_9d97,
-        "cyan" => 0x16_9c9c,
-        "purple" => 0x89_32b8,
-        "blue" => 0x3c_44aa,
-        "brown" => 0x83_5432,
-        "green" => 0x5e_7c16,
-        "black" => 0x1d_1d21,
-        _ => 0xb0_2e26u32,
-    };
-    Some(([0; 3], [CELL, 9, CELL], [16, 8, 0].map(|s| (dye >> s) as u8)))
+/// Colour of the plain box that stands for a chest.
+fn chest(block: &str) -> Option<Rgb> {
+    let name = block.strip_prefix("minecraft:").filter(|n| n.ends_with("chest"))?;
+    Some(if name == "ender_chest" { [0x2c, 0x3e, 0x40] } else if name.contains("copper") { [0xc0, 0x6c, 0x50] } else { [0x70, 0x52, 0x24] })
 }
 
 /// One side of a box within the cell.

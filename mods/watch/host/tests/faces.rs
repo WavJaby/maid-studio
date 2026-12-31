@@ -38,7 +38,6 @@ const PLANT: u16 = 4;
 const WATER: u16 = 5;
 const GLASS: u16 = 6;
 const CHEST: u16 = 7;
-const BED: u16 = 8;
 
 /// One without holes, one with a hole in its first pixel.
 fn sprites() -> Vec<Sprite> {
@@ -61,7 +60,6 @@ fn states() -> Vec<State> {
         state("minecraft:water[level=0]", vec![]),
         state("minecraft:glass", cuboid([0.0; 3], [16.0; 3], false)),
         state("minecraft:chest[facing=north,type=single,waterlogged=false]", vec![]),
-        state("minecraft:red_bed[facing=north,part=head]", vec![]),
     ]
 }
 
@@ -195,19 +193,17 @@ fn an_eye_under_water_sees_the_ground_and_no_water() {
 }
 
 #[test]
-fn chests_and_beds_are_plain_boxes() {
+fn a_chest_is_a_plain_box() {
     let (region, shapes, pose) = place(|p| match p {
         [0, -1, 4] => CHEST,
-        [2, -1, 4] => BED,
         [_, y, _] if y < -1 => STONE,
         _ => AIR,
     });
     let seen = visible(&region, &shapes, &pose, false, 2);
     let top = |cell: [i32; 3]| seen.iter().find(|s| region.position(s.cell as usize) == cell && s.face.side == 1).map(|s| (s.face.rect, s.face.depth));
     assert_eq!(top([0, -1, 4]), Some(([1, 1, 15, 15], 14)));
-    assert_eq!(top([2, -1, 4]), Some(([0, 0, 16, 16], 9)));
-    let bed = shapes.models[BED as usize].faces[0];
-    assert_eq!(compose(&shapes.templates[bed.template as usize], &sprites(), None), [Some([0xb0, 0x2e, 0x26]); 256]);
+    let side = shapes.models[CHEST as usize].faces[0];
+    assert_eq!(compose(&shapes.templates[side.template as usize], &sprites(), None), [Some([0x70, 0x52, 0x24]); 256]);
 }
 
 #[test]

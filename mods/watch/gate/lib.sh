@@ -65,7 +65,8 @@ for cmd in "gamemode creative" "time set noon" "gamerule advance_time false" "ga
 }
 
 # stands the player on the ground at x z, looking level along yaw $3
-stand(){ run "execute positioned $1 0 $2 positioned over motion_blocking_no_leaves run tp @s ~ ~ ~ $3 0"; settle; run "kill @e[type=!minecraft:player]"; sleep 2; }
+# The ground's height is known only where the chunk is loaded: first above the place, then down.
+stand(){ run "tp @s $1 200 $2"; settle 4; run "execute positioned $1 0 $2 positioned over motion_blocking_no_leaves run tp @s ~ ~ ~ $3 0"; settle; run "kill @e[type=!minecraft:player]"; sleep 2; }
 # houses of the village templates on a platform above the forest: an estimate of a village
 village(){
   local n at

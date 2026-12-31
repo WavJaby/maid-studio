@@ -73,10 +73,10 @@ fn report(path: &str, place: &Place, first: &Palette, drop: usize) {
     let set = runs.swap_remove(4);
     let all = make(usize::MAX);
     println!(
-        "SET {name} find={:.1} again={:.1} merge={:.1} textures={:.1} total={:.1} max={worst:.1} open={} seen={} merged={} records={} slots={} short={} solid_leaves={} plants_cut={} radius={} records_cut={} dropped_quads={}",
+        "SET {name} find={:.1} again={:.1} merge={:.1} textures={:.1} total={:.1} max={worst:.1} open={} seen={} merged={} records={} holed={} slots={} short={} solid_leaves={} plants_cut={} radius={} records_cut={} dropped_quads={}",
         set.times.find, set.times.again, set.times.merge, set.times.textures, set.times.total(),
         faces::exposed(&view.region, &view.shapes, &view.pose, false).len(),
-        set.seen, all.records.len(), set.records.len(), set.textures.new.len(), set.textures.short,
+        set.seen, all.records.len(), set.records.len(), set.holed(), set.textures.new.len(), set.textures.short,
         set.cut.solid_leaves, set.cut.plants, set.cut.radius, set.cut.records, view.shapes.dropped,
     );
     let error = |palette: &Palette| {

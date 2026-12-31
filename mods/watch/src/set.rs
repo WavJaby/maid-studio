@@ -84,6 +84,12 @@ pub struct Times {
     pub textures: f64,
 }
 
+impl Set {
+    pub fn holed(&self) -> usize {
+        self.records.iter().filter(|r| r.holes).count()
+    }
+}
+
 impl Times {
     pub fn total(&self) -> f64 {
         self.find + self.again + self.merge + self.textures
