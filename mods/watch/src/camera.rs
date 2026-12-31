@@ -20,6 +20,8 @@ type Once = Box<dyn FnOnce() + Send>;
 
 struct Camera {
     on: bool,
+    /// Wide pictures (508 x 240, the same 70 degrees high) instead of the watch's own.
+    wide: bool,
     pose: Option<([f64; 3], f32, f32)>,
     frame: u64,
     in_flight: usize,
@@ -32,6 +34,7 @@ struct Camera {
 
 static CAMERA: Mutex<Camera> = Mutex::new(Camera {
     on: false,
+    wide: false,
     pose: None,
     frame: 0,
     in_flight: 0,
@@ -46,8 +49,9 @@ fn camera() -> std::sync::MutexGuard<'static, Camera> {
     CAMERA.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn switch(on: bool) {
-    camera().on = on;
+pub fn switch(on: bool, wide: bool) {
+    let mut c = camera();
+    (c.on, c.wide) = (on, wide);
 }
 
 pub fn pose(pose: Option<([f64; 3], f32, f32)>) {
@@ -58,9 +62,10 @@ pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
-pub fn view_request() -> Option<([f64; 3], f32, f32)> {
+pub fn view_request() -> Option<([f64; 3], f32, f32, [u32; 2])> {
     let c = camera();
-    c.pose.filter(|_| c.on)
+    let size = [if c.wide { 508 } else { 240 }, 240];
+    c.pose.filter(|_| c.on).map(|(eye, yaw, pitch)| (eye, yaw, pitch, size))
 }
 
 pub fn begin_shot() -> Option<Shot> {
@@ -140,17 +145,55 @@ pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8)
 }
 
 fn write(p: &Picture, path: &str) {
-    let (mut rgb, mut jpeg) = (Vec::new(), Vec::new());
+    let (mut rgb, mut file) = (Vec::new(), Vec::new());
     to_rgb(p, &mut rgb);
     let [w, h] = p.size;
-    let written = jpeg_encoder::Encoder::new(&mut jpeg, QUALITY)
-        .encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
-        .map_err(|e| e.to_string())
-        .and_then(|()| std::fs::write(path, &jpeg).map_err(|e| e.to_string()));
+    let written = if path.ends_with(".png") {
+        file = png(&rgb, w, h);
+        Ok(())
+    } else {
+        jpeg_encoder::Encoder::new(&mut file, QUALITY).encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())
+    }
+    .and_then(|()| std::fs::write(path, &file).map_err(|e| e.to_string()));
     match written {
-        Ok(()) => say!("saved {path} {} bytes", jpeg.len()),
+        Ok(()) => say!("saved {path} {} bytes", file.len()),
         Err(e) => say!("save failed {path}: {e}"),
     }
+}
+
+/// Lossless PNG of packed RGB, stored (not compressed): only the pixels matter.
+fn png(rgb: &[u8], width: u32, height: u32) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let crc = !out[start..].iter().fold(!0u32, |c, &b| (0..8).fold(c ^ u32::from(b), |c, _| (c >> 1) ^ (0xedb8_8320 & (c & 1).wrapping_neg())));
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    let mut lines = Vec::new();
+    for row in rgb.chunks(width as usize * 3) {
+        lines.push(0);
+        lines.extend_from_slice(row);
+    }
+    // zlib: stored deflate blocks and the Adler sum
+    let mut data = vec![0x78, 0x01];
+    let blocks = lines.chunks(0xffff).count();
+    for (i, block) in lines.chunks(0xffff).enumerate() {
+        data.push(u8::from(i + 1 == blocks));
+        data.extend_from_slice(&(block.len() as u16).to_le_bytes());
+        data.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
+        data.extend_from_slice(block);
+    }
+    let (a, b) = lines.iter().fold((1u32, 0u32), |(a, b), &v| ((a + u32::from(v)) % 65521, (b + a + u32::from(v)) % 65521));
+    data.extend_from_slice(&(b << 16 | a).to_be_bytes());
+    let mut header = [width.to_be_bytes(), height.to_be_bytes()].concat();
+    header.extend_from_slice(&[8, 2, 0, 0, 0]);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &header);
+    chunk(&mut out, b"IDAT", &data);
+    chunk(&mut out, b"IEND", &[]);
+    out
 }
 
 /// The row-padded readback as packed RGB. Float light is clamped and sRGB-encoded (no tone curve).

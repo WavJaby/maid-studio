@@ -75,7 +75,7 @@ for i in 1 2 3 4 5; do
   m "view off"; sleep 2; measure "off$i"
   m "view on"; sleep 2; measure "on$i"
 done
-m "blocks forest"; await "BLOCKS forest shape=cube" >/dev/null; said "BLOCKS forest" | sed 's/^\[watch\] /note /'
+m "blocks forest"; await "BLOCKS forest radius=24 shape=cube" >/dev/null; said "BLOCKS forest" | sed 's/^\[watch\] /note /'
 # forest: dark
 stand -160 80 0
 picture forest-dark
@@ -89,8 +89,21 @@ for at in "-256 40" "-244 42" "-232 40" "-258 54" "-244 56" "-230 54" "-252 63" 
 done
 run "tp @s -240 151 32 0 10"; settle 8
 picture village
-m "blocks village"; await "BLOCKS village shape=cube" >/dev/null; said "BLOCKS village" | sed 's/^\[watch\] /note /'
+m "blocks village"; await "BLOCKS village radius=24 shape=cube" >/dev/null; said "BLOCKS village" | sed 's/^\[watch\] /note /'
 m "view off"
+
+# four wide pictures for a later size measurement (.tmp/watch-probe/far/): no entities, no hand, no HUD
+FAR=$ROOT/.tmp/watch-probe/far; mkdir -p "$FAR"; rm -f "$FAR"/*.png
+far(){
+  local p; p=$(cygpath -m "$FAR/$1.png")
+  run "kill @e[type=!minecraft:player]"; sleep 3; m "view wide"; sleep 2; m "save $p"; await "saved $p" >/dev/null; m "view off"
+}
+run "tp @s -240 151 32 0 10"; settle 3; far village
+# inside the first house
+run "tp @s -252.5 151 43.5 0 10"; settle 3; far indoors
+run "tp @s -400 160 40 0 10"; settle 10; run "fill -432 149 24 -368 149 88 minecraft:grass_block"; run "tp @s -399.5 150 26 0 5"; settle 6; far plain
+stand -240 32 0; far forest
+run "tp @s -240 151 32 0 10"; settle 8
 
 # copy of the blocks kept current by the hooks? changes by command, by the server's own ticks and by the player
 m "keep"; await "CACHE kept" >/dev/null
@@ -182,7 +195,7 @@ off=$(rows off1 off2 off3 off4 off5); on=$(rows on1 on2 on3 on4 on5)
 verdict "$([ "$(echo "$on" | grep -c 'pictures_per_s=[1-9]')" = 5 ] && [ -s "$W/forest-birch.jpg" ] && [ -s "$W/forest-dark.jpg" ] && [ -s "$W/village.jpg" ] && echo 1)" "camera: $(said 'view format' | tail -1 | sed 's/^\[watch\] //'), pictures/s by run $(echo "$on" | col pictures_per_s)median delay ms $(echo "$on" | col delay_ms)frames $(echo "$on" | col delay_frames)(pictures $W/*.jpg)"
 verdict "$([ "$(printf '%s\n%s\n' "$off" "$on" | grep -c RESULT)" = 10 ] && echo 1)" "cost: frame limit unlimited, VSync off; median frame ms off $(echo "$off" | col frame_ms)| on $(echo "$on" | col frame_ms)| fps off $(echo "$off" | col fps)| on $(echo "$on" | col fps)"
 for k in forest village; do
-  r=$(said "BLOCKS $k " | col ms_median); verdict "$([ -n "$r" ] && echo 1)" "blocks $k: median ms to read sphere, cube of radius 24: $r"
+  r=$(said "BLOCKS $k " | col ms_median); verdict "$([ -n "$r" ] && echo 1)" "blocks $k: median ms to read, radius 16 sphere cube then radius 24 sphere cube: $r"
 done
 r=$(said "CACHE ")
 verdict "$([ "$(echo "$r" | grep -c 'missed_by_all=0 ')" = 3 ] && echo 1)" "blocks hooks: by edits, away-and-back, changed-while-away: differ $(echo "$r" | col differ)not in the block hook $(echo "$r" | col not_in_block_hook)missed by block hook and chunk load $(echo "$r" | col missed_by_all)"

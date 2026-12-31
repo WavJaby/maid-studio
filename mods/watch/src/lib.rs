@@ -128,7 +128,7 @@ fn command(host: &mut dyn ClientHost, line: &str) {
     say!("command {line}");
     let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
     match name {
-        "view" => camera::switch(rest == "on"),
+        "view" => camera::switch(rest != "off", rest == "wide"),
         "save" => camera::save_next(rest.into()),
         "release" => input::release(rest == "on"),
         // turn YAW,PITCH (degrees from where the view is)
