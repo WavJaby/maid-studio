@@ -41,7 +41,8 @@ fn enter(from: [f64; 3], d: [f64; 3], [min, max]: [[f64; 3]; 2]) -> Option<f64> 
 /// What the point of the picture meets within reach: the nearer of a block's outline and an entity's box.
 pub fn pick(host: &dyn ClientHost, aim: Aim) -> Option<CrosshairTarget> {
     let me = host.local_player()?.entity();
-    let reach = |of: &str| host.living_attribute_value(me.living(), of).unwrap_or(0.0);
+    let living = host.living(me)?;
+    let reach = |of: &str| living.attribute_value(host, of).unwrap_or(0.0);
     let (block_reach, entity_reach) = (reach("minecraft:block_interaction_range"), reach("minecraft:entity_interaction_range"));
     let from = me.eye_position(host)?;
     let d = match aim {

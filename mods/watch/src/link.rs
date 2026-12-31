@@ -327,8 +327,8 @@ pub fn after(host: &mut dyn ClientHost) {
             seq: 0,
             eye,
             flying: host.local_is_flying(),
-            sneaking: host.entity_is_crouching(entity).unwrap_or(false),
-            in_water: host.entity_is_in_water(entity).unwrap_or(false),
+            sneaking: entity.is_crouching(host).unwrap_or(false),
+            in_water: entity.is_in_water(host).unwrap_or(false),
             look: None,
         });
         if let Some((_, route)) = &mut l.route {
