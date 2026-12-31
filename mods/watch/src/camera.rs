@@ -7,7 +7,6 @@ use std::time::Instant;
 pub const VIEW_ID: u64 = 0x77617463;
 /// Readbacks under way at most; a frame finding none free is skipped, never waited for.
 const RING: usize = 3;
-const QUALITY: u8 = 80;
 
 /// When a picture was drawn.
 #[derive(Clone, Copy)]
@@ -145,17 +144,10 @@ pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8)
 }
 
 fn write(p: &Picture, path: &str) {
-    let (mut rgb, mut file) = (Vec::new(), Vec::new());
+    let mut rgb = Vec::new();
     to_rgb(p, &mut rgb);
-    let [w, h] = p.size;
-    let written = if path.ends_with(".png") {
-        file = png(&rgb, w, h);
-        Ok(())
-    } else {
-        jpeg_encoder::Encoder::new(&mut file, QUALITY).encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())
-    }
-    .and_then(|()| std::fs::write(path, &file).map_err(|e| e.to_string()));
-    match written {
+    let file = png(&rgb, p.size[0], p.size[1]);
+    match std::fs::write(path, &file) {
         Ok(()) => say!("saved {path} {} bytes", file.len()),
         Err(e) => say!("save failed {path}: {e}"),
     }

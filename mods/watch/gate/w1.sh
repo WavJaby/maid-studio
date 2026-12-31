@@ -45,12 +45,12 @@ verdict(){ local ok=$1; shift; if [ "$ok" = 1 ]; then echo "GATE W1 PASS $*"; el
 settle(){ sleep "${1:-12}"; }
 # $1 label, $2 seconds
 measure(){ m "measure $1 ${2:-8}"; await "RESULT $1 " 1 $((${2:-8} + 30)) | sed 's/^\[watch\] /note /'; }
-picture(){ local p; p=$(cygpath -m "$W/$1.jpg"); rm -f "$W/$1.jpg"; m "view on"; sleep 2; m "save $p"; await "saved $p" >/dev/null; }
+picture(){ local p; p=$(cygpath -m "$W/$1.png"); rm -f "$W/$1.png"; m "view on"; sleep 2; m "save $p"; await "saved $p" >/dev/null; }
 
 lock
 [ -z "$(pids)" ] || fail "a horizon-client is already running"
 clean_home
-rm -f "$W"/play*.log "$W/ctl.log" "$W"/*.jpg
+rm -f "$W"/play*.log "$W/ctl.log" "$W"/*.png
 build
 [ "${1:-}" != build ] || { echo "note build ok"; exit 0; }
 rm -rf "$GAME/saves" "$GAME/watch-probe.txt" "$GAME/logs/latest.log"; mkdir -p "$GAME/saves"
@@ -145,11 +145,11 @@ verdict "$(near "$yaw" 60 0.5 && near "$pitch" 25 0.5 && echo 1)" "input look: t
 unturned(){ yaw=? pitch=?; read -r yaw pitch <<<"$(data Rotation)"; near "$yaw" 0 0.01 && near "$pitch" 0 0.01; }
 home; run "setblock 2 201 4 minecraft:stone"; run "setblock 2 201 3 minecraft:lever[face=wall,facing=north]"; sleep 1
 holds "block 2 201 3 minecraft:lever[powered=false]"; before=$?
-p=$(cygpath -m "$W/aim.jpg"); m "view on"; sleep 1; m "save $p"; await "saved $p" >/dev/null; m "view off"
+p=$(cygpath -m "$W/aim.png"); m "view on"; sleep 1; m "save $p"; await "saved $p" >/dev/null; m "view off"
 # a tap is let go by a message: silence alone holds the key 250 ms, a second use of the lever
 m "drive use aim=0.069,0.526"; sleep 0.1; m "drive aim=0.069,0.526"; sleep 0.3; m "drive stop"; sleep 1
 ok=0; [ $before = 0 ] && holds "block 2 201 3 minecraft:lever[powered=true]" && unturned && ok=1
-verdict $ok "input use at picture point 0.069,0.526: lever 2 blocks left switched on, view $yaw $pitch; $(said 'aim block 2 201 3' | tail -1 | sed 's/^\[watch\] //') (picture $W/aim.jpg)"
+verdict $ok "input use at picture point 0.069,0.526: lever 2 blocks left switched on, view $yaw $pitch; $(said 'aim block 2 201 3' | tail -1 | sed 's/^\[watch\] //') (picture $W/aim.png)"
 
 home; run "fill 0 200 2 2 203 6 minecraft:air"; run "setblock 2 201 3 minecraft:dirt"; run "setblock -2 201 3 minecraft:dirt"; sleep 1
 # 2.5 3.0 and -1.5 3.0 on the blocks' near faces, from eye 0.5 201.62 0.5
@@ -192,7 +192,7 @@ m "cap 60"; m "view on"; sleep 4; measure cap60; m "view off"; m "cap 260"
 rows(){ local k; for k in "$@"; do said "RESULT $k "; done; }
 col(){ sed -n "s/.* $1=\([^ ]*\).*/\1/p" | cut -d/ -f1 | sort -g | tr '\n' ' '; }
 off=$(rows off1 off2 off3 off4 off5); on=$(rows on1 on2 on3 on4 on5)
-verdict "$([ "$(echo "$on" | grep -c 'pictures_per_s=[1-9]')" = 5 ] && [ -s "$W/forest-birch.jpg" ] && [ -s "$W/forest-dark.jpg" ] && [ -s "$W/village.jpg" ] && echo 1)" "camera: $(said 'view format' | tail -1 | sed 's/^\[watch\] //'), pictures/s by run $(echo "$on" | col pictures_per_s)median delay ms $(echo "$on" | col delay_ms)frames $(echo "$on" | col delay_frames)(pictures $W/*.jpg)"
+verdict "$([ "$(echo "$on" | grep -c 'pictures_per_s=[1-9]')" = 5 ] && [ -s "$W/forest-birch.png" ] && [ -s "$W/forest-dark.png" ] && [ -s "$W/village.png" ] && echo 1)" "camera: $(said 'view format' | tail -1 | sed 's/^\[watch\] //'), pictures/s by run $(echo "$on" | col pictures_per_s)median delay ms $(echo "$on" | col delay_ms)frames $(echo "$on" | col delay_frames)(pictures $W/*.png)"
 verdict "$([ "$(printf '%s\n%s\n' "$off" "$on" | grep -c RESULT)" = 10 ] && echo 1)" "cost: frame limit unlimited, VSync off; median frame ms off $(echo "$off" | col frame_ms)| on $(echo "$on" | col frame_ms)| fps off $(echo "$off" | col fps)| on $(echo "$on" | col fps)"
 for k in forest village; do
   r=$(said "BLOCKS $k " | col ms_median); verdict "$([ -n "$r" ] && echo 1)" "blocks $k: median ms to read, radius 16 sphere cube then radius 24 sphere cube: $r"
