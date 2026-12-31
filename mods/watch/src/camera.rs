@@ -20,7 +20,7 @@ type Once = Box<dyn FnOnce() + Send>;
 
 struct Camera {
     on: bool,
-    /// Wide pictures (508 x 240, the same 70 degrees high) instead of the watch's own.
+    /// The far pictures (336 x 336, 88.9 degrees) instead of the watch's own (240 x 240, 70).
     wide: bool,
     pose: Option<([f64; 3], f32, f32)>,
     frame: u64,
@@ -62,10 +62,10 @@ pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
-pub fn view_request() -> Option<([f64; 3], f32, f32, [u32; 2])> {
+pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
     let c = camera();
-    let size = [if c.wide { 508 } else { 240 }, 240];
-    c.pose.filter(|_| c.on).map(|(eye, yaw, pitch)| (eye, yaw, pitch, size))
+    let (fov, side) = if c.wide { (88.9, 336) } else { (70.0, 240) };
+    c.pose.filter(|_| c.on).map(|(eye, yaw, pitch)| (eye, yaw, pitch, fov, side))
 }
 
 pub fn begin_shot() -> Option<Shot> {

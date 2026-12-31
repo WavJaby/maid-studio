@@ -92,7 +92,7 @@ picture village
 m "blocks village"; await "BLOCKS village radius=24 shape=cube" >/dev/null; said "BLOCKS village" | sed 's/^\[watch\] /note /'
 m "view off"
 
-# four wide pictures for a later size measurement (.tmp/watch-probe/far/): no entities, no hand, no HUD
+# four far pictures (336 x 336, 88.9 degrees) for a later size measurement (.tmp/watch-probe/far/): no entities, no hand, no HUD
 FAR=$ROOT/.tmp/watch-probe/far; mkdir -p "$FAR"; rm -f "$FAR"/*.png
 far(){
   local p; p=$(cygpath -m "$FAR/$1.png")
