@@ -1,109 +1,107 @@
-//! Input of the local player, and the watchdog: no message for `TIMEOUT` releases everything.
-//! The stand-in source sends one message each client tick while driven.
-use mod_api::ClientHost;
+//! What the watch may do with the local player, and nothing else: walk, jump, sneak, sprint, look, use once, attack once, hold attack.
+//! Movement is answered to the game each tick, so it ends with the source; the two buttons are held keys and let go explicitly.
+use crate::aim::{self, Aim};
+use mod_api::{ClientHost, CrosshairTarget};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Below the 300 ms promised by one frame and more: checked every frame and tick.
-const TIMEOUT: Duration = Duration::from_millis(250);
-const KEYS: [&str; 4] = ["key.forward", "key.jump", "key.attack", "key.use"];
+const ATTACK: &str = "key.attack";
+const USE: &str = "key.use";
+/// The game takes a click a tick or two after it was made; the aim outlives it.
+const CLICK: Duration = Duration::from_millis(150);
 
-#[derive(Clone, Copy, Default, PartialEq)]
-pub struct Message {
-    pub held: [bool; 4],
-    /// Analog walk, `[forward, sideways]` in -1..1.
-    pub walk: Option<[f32; 2]>,
-    /// The point of the picture attack and use act on; `None` is the crosshair.
-    pub aim: Option<[f32; 2]>,
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Move {
+    /// Forward and left, -1 to 1.
+    pub walk: [f32; 2],
+    pub jump: bool,
+    pub sneak: bool,
+    pub sprint: bool,
 }
 
-#[derive(Default)]
 struct Input {
-    source: Option<Message>,
-    last: Option<Instant>,
-    held: [bool; 4],
-    keep: bool,
-    walk: Option<[f32; 2]>,
-    aim: Option<[f32; 2]>,
-    /// The aim outlives its keys until the game took their clicks.
-    aim_until: Option<Instant>,
+    movement: Option<Move>,
+    /// Where attack and use act, and until when; None = as long as it is held.
+    aim: Option<(Aim, Option<Instant>)>,
+    attack: bool,
+    using: bool,
 }
 
-static INPUT: Mutex<Input> = Mutex::new(Input { source: None, last: None, held: [false; 4], keep: false, walk: None, aim: None, aim_until: None });
+static INPUT: Mutex<Input> = Mutex::new(Input { movement: None, aim: None, attack: false, using: false });
 
 fn input() -> std::sync::MutexGuard<'static, Input> {
     INPUT.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The stand-in source: `None` is silence.
-pub fn drive(source: Option<Message>) {
-    input().source = source;
+pub fn movement() -> Option<Move> {
+    input().movement
+}
+pub fn aim() -> Option<Aim> {
+    input().aim.filter(|(_, until)| until.is_none_or(|t| Instant::now() < t)).map(|(aim, _)| aim)
 }
 
-/// Off switches the watchdog off, to show that the gate's check can fail.
-pub fn release(on: bool) {
-    input().keep = !on;
-    say!("release {}", if on { "on" } else { "off" });
-}
-
-/// The look turned by degrees, at once.
-pub fn turn(host: &mut dyn ClientHost, [yaw, pitch]: [f32; 2]) {
-    let turned = host.local_rotation().map(|[y, p]| host.set_local_rotation(y + yaw, p + pitch));
-    if !matches!(turned, Some(Ok(()))) {
-        say!("turn: {turned:?}");
-    }
-}
-
-pub fn walk() -> Option<[f32; 2]> {
-    input().walk
-}
-
-pub fn aim() -> Option<[f32; 2]> {
-    let i = input();
-    i.aim.filter(|_| i.aim_until.is_none_or(|t| Instant::now() < t))
-}
-
-fn apply(host: &mut dyn ClientHost, i: &mut Input, message: Message) {
-    i.walk = message.walk;
-    // the point first: the pick before the click must already see it
-    match message.aim {
-        Some(point) => (i.aim, i.aim_until) = (Some(point), None),
-        None => i.aim_until = i.aim_until.or(Some(Instant::now() + Duration::from_millis(100))),
-    }
-    let held = &mut i.held;
-    for (i, key) in KEYS.iter().enumerate() {
-        if held[i] == message.held[i] {
-            continue;
-        }
-        held[i] = message.held[i];
-        let mut result = host.set_mapping_down(key, held[i]);
-        // a press is held and clicked, as the physical key does both
-        if result.is_ok() && held[i] {
-            result = host.click_mapping(key);
+/// The mapping down or up. With the player's toggle option on, letting go does nothing and one more press does.
+fn hold(host: &mut dyn ClientHost, key: &str, down: bool) {
+    let is = |host: &dyn ClientHost| host.mapping(key).ok().flatten().is_some_and(|m| m.down);
+    if is(host) != down {
+        let mut result = host.set_mapping_down(key, down);
+        if !down && is(host) {
+            result = host.set_mapping_down(key, true);
         }
         if let Err(e) = result {
             say!("{key}: {e:?}");
         }
     }
 }
-
-pub fn tick(host: &mut dyn ClientHost) {
-    let mut i = input();
-    if let Some(message) = i.source {
-        i.last = Some(Instant::now());
-        apply(host, &mut i, message);
+fn click(host: &mut dyn ClientHost, key: &str) {
+    if let Err(e) = host.click_mapping(key) {
+        say!("{key}: {e:?}");
     }
 }
 
-pub fn watchdog(host: &mut dyn ClientHost) {
-    let mut i = input();
-    let Some(last) = i.last else { return };
-    let quiet = last.elapsed();
-    if quiet < TIMEOUT || i.keep {
-        return;
+pub fn steer(movement: Option<Move>) {
+    input().movement = movement;
+}
+
+/// The two buttons, held at `aim` until told otherwise; a press also clicks, as the physical key does.
+pub fn buttons(host: &mut dyn ClientHost, attack: bool, using: bool, aim: Option<Aim>) {
+    let before = {
+        let mut i = input();
+        // the point first: the pick before the click must already see it
+        if let Some(aim) = aim {
+            i.aim = Some((aim, None));
+        } else if let Some((_, until @ None)) = &mut i.aim {
+            *until = Some(Instant::now() + CLICK);
+        }
+        (std::mem::replace(&mut i.attack, attack), std::mem::replace(&mut i.using, using))
+    };
+    for (key, was, is) in [(ATTACK, before.0, attack), (USE, before.1, using)] {
+        if was != is {
+            hold(host, key, is);
+            if is {
+                click(host, key);
+            }
+        }
     }
-    i.last = None;
-    let held = i.held;
-    apply(host, &mut i, Message::default());
-    say!("released after_ms={:.1} keys={}", quiet.as_secs_f64() * 1000.0, held.iter().filter(|&&h| h).count());
+}
+
+/// One attack on a creature, else one use, of a block in reach or of the item in hand.
+pub fn tap(host: &mut dyn ClientHost, aim: Aim) {
+    let creature = matches!(aim::pick(host, aim), Some(CrosshairTarget::Entity { .. }));
+    input().aim = Some((aim, Some(Instant::now() + CLICK)));
+    click(host, if creature { ATTACK } else { USE });
+}
+
+pub fn release(host: &mut dyn ClientHost) {
+    steer(None);
+    buttons(host, false, false, None);
+    input().aim = None;
+}
+
+/// How much is held just now: movement and buttons.
+#[cfg(watch_probe)]
+pub fn held() -> usize {
+    let i = input();
+    let m = i.movement.unwrap_or_default();
+    [m.walk != [0.0; 2], m.jump, m.sneak, m.sprint, i.attack, i.using].into_iter().filter(|h| *h).count()
 }

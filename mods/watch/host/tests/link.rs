@@ -1,0 +1,552 @@
+//! The messages, the sender's rules, the session and the relay, each with the time handed in.
+use std::time::Duration;
+use watch_host::faces::{Cut, Material, Record};
+use watch_host::route::{ANSWER, Access, Event, FIRST, News, Relay, Route, STEADY, Sent, Socket};
+use watch_host::session::{Act, RATE, Session, WINDOW};
+use watch_host::set::{Set, Times};
+use watch_host::textures::{Assigned, Palette};
+use watch_host::wire::{self, FromWatch, Input, Phase, Pose, decode, watch};
+
+fn ms(v: u64) -> Duration {
+    Duration::from_millis(v)
+}
+
+fn palette() -> Palette {
+    Palette::new([([255, 0, 0], 1), ([0, 0, 255], 1)])
+}
+
+/// `new` textures, `faces` records.
+fn set(new: usize, faces: usize) -> Set {
+    let material = Material { template: 0, tint: None };
+    let record = Record { at: [16, 32, 48], direction: 5, holes: true, light: 2, width: 16, height: 240, material };
+    let textures = Assigned { slots: [(material, 9)].into(), new: (0..new).map(|i| (i as u8, [i as u8; 256])).collect(), short: 0 };
+    Set { origin: [1, 2, 3], records: vec![record; faces], textures, cut: Cut::default(), seen: faces, times: Times::default() }
+}
+
+fn input(seq: u32, received: u32) -> Input {
+    Input { seq, received, ..Input::default() }
+}
+
+/// A watch that gets everything, `lag` ticks late, and answers as the format asks.
+struct Bench {
+    session: Session,
+    now: u64,
+    /// Time, type and length of what was sent.
+    sent: Vec<(u64, u8, usize)>,
+    /// Count since `world`.
+    got: u32,
+    answers: bool,
+    slots: Vec<u8>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let mut b = Self { session: Session::new(41), now: 0, sent: Vec::new(), got: 0, answers: true, slots: Vec::new() };
+        b.session.receive(&watch::hello(), ms(0));
+        b
+    }
+    fn send(&mut self) -> usize {
+        let before = self.sent.len();
+        let (now, sent, got, slots) = (self.now, &mut self.sent, &mut self.got, &mut self.slots);
+        self.session.send(ms(now), |m| {
+            assert_eq!((&m[..8], m.len() - 32), (&b"PAIF\x01\x07\x20\0"[..], u32::from_le_bytes(m[24..28].try_into().unwrap()) as usize));
+            assert!(m.len() <= wire::MAX);
+            *got = if m[32] == wire::WORLD { 0 } else { *got } + m.len() as u32;
+            if m[32] == wire::TEXTURES {
+                slots.extend(m[33..].chunks(wire::TEXTURE).map(|t| t[0]));
+            }
+            sent.push((now, m[32], m.len()));
+            true
+        });
+        self.sent.len() - before
+    }
+    fn tick(&mut self) {
+        if self.answers {
+            self.session.receive(&watch::input(&input(1, self.got)), ms(self.now));
+        }
+        self.session.tick(ms(self.now));
+        self.send();
+        self.now += 50;
+    }
+    fn kinds(&self) -> Vec<u8> {
+        self.sent.iter().map(|s| s.1).collect()
+    }
+}
+
+#[test]
+fn a_face_set_is_laid_out_as_agreed() {
+    let set = set(0, 1);
+    let m = wire::faces(7, set.origin, set.records.iter().map(|r| (*r, 9)));
+    // type, id, origin x z y, count, then x y z, direction 5 + holes + light 2, 16 x 240, slot, offset
+    let body = [3, 7, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 16, 0, 32, 0, 48, 0, 5 | 8 | 2 << 4, 16, 240, 9, 0, 0];
+    assert_eq!(m[32..], body);
+    assert_eq!(m[..32], [&b"PAIF\x01\x07\x20\0"[..], &[0; 16], &[31, 0, 0, 0], &[0; 4]].concat());
+}
+
+#[test]
+fn a_pose_uses_the_wire_axes_and_angles() {
+    let m = wire::pose(&Pose { tick: 1, seq: 2, eye: [-0.5, 64.25, 3.0], flying: false, sneaking: true, in_water: false, look: Some([0.0, 45.0]) });
+    let body = [4, 1, 0, 0, 0, 2, 0, 0, 0, 255, 255, 255, 255, 0, 128, 3, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 64, 2 | 8, 128, 22, 192, 244];
+    assert_eq!(m[32..], body, "yaw 0 is 90 x 64 = 5760, pitch 45 down is -2880");
+    assert_eq!(wire::look([180.0, 0.0]), [-90 * 64, 0]);
+}
+
+#[test]
+fn the_world_holds_eight_palettes() {
+    let m = wire::world(5, &palette());
+    assert_eq!((m.len(), m[32], m[33]), (32 + 1 + 4 + 4096, 1, 5));
+}
+
+#[test]
+fn only_whole_messages_of_the_watch_are_taken() {
+    let i = Input { seq: 9, received: 77, walk: [1.0, -1.0], look: [-90.0, -30.0], jump: true, sneak: false, sprint: true };
+    assert_eq!(decode(&watch::input(&i)), Some(FromWatch::Input(i)));
+    assert_eq!(decode(&watch::hello()), Some(FromWatch::Hello));
+    assert_eq!(decode(&watch::shown(1, 2, 3, 36)), Some(FromWatch::Shown { session: 1, set: 2, far: 3, frame_ms: 36 }));
+    assert_eq!(decode(&watch::touch(1, Phase::HoldEnd, [10.0, 20.0])), Some(FromWatch::Touch { phase: Phase::HoldEnd, ray: [10.0, 20.0] }));
+    for good in [watch::hello(), watch::input(&i), watch::shown(1, 2, 3, 36), watch::touch(1, Phase::Tap, [0.0; 2])] {
+        for end in 0..good.len() {
+            assert_eq!(decode(&good[..end]), None);
+            // the length in the header made to fit
+            let mut short = good[..end].to_vec();
+            if end >= 32 {
+                short[24..28].copy_from_slice(&(end as u32 - 32).to_le_bytes());
+                assert_eq!(decode(&short), None, "{end} bytes of type {}", good[32]);
+            }
+        }
+        let mut long = good.clone();
+        long.push(0);
+        assert_eq!(decode(&long), None);
+        long[24] += 1;
+        assert_eq!(decode(&long), None);
+    }
+    for by in [1, 255] {
+        let mut other = watch::hello();
+        other[24] = other[24].wrapping_add(by);
+        assert_eq!(decode(&other), None, "a length that is not the message's");
+    }
+    // each wrong value alone: header, version, screen, walk -128, a fourth button, yaw past 180, phase 5, a type of ours
+    let wrong = |m: Vec<u8>, at: usize, v: &[u8]| {
+        let mut m = m;
+        m[at..at + v.len()].copy_from_slice(v);
+        assert_eq!(decode(&m), None, "{at} {v:?}");
+    };
+    for at in [0, 4, 5, 6, 7] {
+        wrong(watch::hello(), at, &[99]);
+    }
+    wrong(watch::hello(), 33, &[2]);
+    wrong(watch::hello(), 34, &[0]);
+    wrong(watch::hello(), 35, &[0; 4]);
+    wrong(watch::input(&i), 41, &[128]);
+    wrong(watch::input(&i), 43, &11521i16.to_le_bytes());
+    wrong(watch::input(&i), 45, &5761i16.to_le_bytes());
+    wrong(watch::input(&i), 47, &[8]);
+    wrong(watch::touch(1, Phase::Tap, [0.0; 2]), 37, &[5]);
+    wrong(watch::hello(), 32, &[1]);
+}
+
+#[test]
+fn a_hello_is_answered_with_world_textures_faces() {
+    let mut b = Bench::new();
+    assert_eq!(b.session.acts(), [Act::Start]);
+    assert!(b.session.wants_set());
+    // no pose before the world
+    b.session.put_pose(Pose::default());
+    assert_eq!(b.send(), 0);
+    b.session.put_set(42, &palette(), &set(40, 1500));
+    assert!(!b.session.wants_set());
+    (0..12).for_each(|_| b.tick());
+    assert_eq!(b.kinds(), [1, 4, 2, 2, 3]);
+    assert!(!b.session.wants_set(), "one set in flight");
+    b.session.receive(&watch::shown(41, 1, 0, 30), ms(b.now));
+    assert!(!b.session.wants_set(), "shown of another session");
+    b.session.receive(&watch::shown(42, 1, 0, 30), ms(b.now));
+    assert!(b.session.wants_set());
+    // a second hello begins again with a new id and the count at 0; a set made for the old one is not sent
+    b.session.receive(&watch::hello(), ms(b.now));
+    b.session.put_set(42, &palette(), &set(1, 1));
+    assert!(b.session.wants_set());
+    b.session.put_set(43, &palette(), &set(1, 1));
+    b.sent.clear();
+    (0..3).for_each(|_| b.tick());
+    assert_eq!(b.kinds(), [1, 2, 3]);
+}
+
+#[test]
+fn many_new_textures_go_before_their_set_over_several_windows() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(186, 1500));
+    while b.kinds().last() != Some(&wire::FACES) {
+        b.tick();
+        assert!(b.now < 1000, "{:?}", b.sent);
+    }
+    assert_eq!(b.slots, (0..186).collect::<Vec<u8>>());
+    assert_eq!(b.kinds().iter().filter(|k| **k == wire::FACES).count(), 1);
+    assert!(b.sent.iter().map(|s| s.2 as u32).sum::<u32>() > 2 * WINDOW);
+}
+
+#[test]
+fn at_most_a_window_is_unacknowledged() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(186, 1500));
+    b.answers = false;
+    (0..80).for_each(|_| b.tick());
+    let open = b.got;
+    assert!(open <= WINDOW && open > WINDOW - 8192, "{open}");
+    // a count above what was sent is an older session's: nothing more goes out
+    b.session.receive(&watch::hello(), ms(b.now));
+    b.session.put_set(43, &palette(), &set(186, 1500));
+    (0..60).for_each(|_| {
+        b.session.receive(&watch::input(&input(1, 1 << 20)), ms(b.now));
+        b.tick();
+    });
+    assert!(b.got <= WINDOW, "{}", b.got);
+    b.answers = true;
+    b.tick();
+    assert!(b.got > open);
+}
+
+#[test]
+fn the_rate_holds_over_every_second() {
+    let mut b = Bench::new();
+    // a long quiet time saves up no burst
+    b.now = 4000;
+    let mut set_id = 0;
+    for _ in 0..200 {
+        if b.session.wants_set() {
+            set_id += 1;
+            b.session.put_set(42, &palette(), &set(100, 1500));
+        }
+        b.session.put_pose(Pose::default());
+        b.tick();
+        if b.sent.last().is_some_and(|s| s.1 == wire::FACES) {
+            b.session.receive(&watch::shown(42, set_id, 0, 30), ms(b.now));
+        }
+    }
+    let in_second = |from: u64| b.sent.iter().filter(|s| (from..from + 1000).contains(&s.0)).map(|s| s.2).sum::<usize>();
+    let worst = (80..260).map(|t| in_second(t * 50)).max().unwrap();
+    let mean = b.sent.iter().map(|s| s.2).sum::<usize>() as f64 / 10.0;
+    // one message may start on the last byte of credit
+    assert!(worst <= RATE as usize + 7_500 + 18_051, "{worst}");
+    assert!(mean <= RATE + 2_000.0 && mean > RATE * 0.9, "{mean}");
+}
+
+#[test]
+fn only_the_newest_pose_waits_and_a_look_set_is_not_lost_with_an_older_one() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(0, 1));
+    b.tick();
+    b.now += 1000;
+    b.session.turn([10.0, 20.0]);
+    for tick in 1..=3 {
+        b.session.put_pose(Pose { tick, ..Pose::default() });
+    }
+    let mut poses = Vec::new();
+    b.session.send(ms(b.now), |m| {
+        poses.push(m.to_vec());
+        true
+    });
+    assert_eq!(poses, [wire::pose(&Pose { tick: 3, seq: 1, look: Some([10.0, 20.0]), ..Pose::default() })]);
+    // the watch's look counts again only once it repeats this one
+    let look = |b: &mut Bench, look| {
+        b.session.acts();
+        b.session.receive(&watch::input(&Input { look, ..input(2, 0) }), ms(b.now));
+        b.session.acts().into_iter().find_map(|a| if let Act::Control { look, .. } = a { Some(look) } else { None }).unwrap()
+    };
+    assert_eq!(look(&mut b, [0.0, 0.0]), None);
+    assert_eq!(look(&mut b, [10.0, 20.0]), Some([10.0, 20.0]));
+    assert_eq!(look(&mut b, [50.0, 0.0]), Some([50.0, 0.0]));
+}
+
+#[test]
+fn a_refused_message_is_offered_again() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(0, 1));
+    b.session.send(ms(0), |_| false);
+    (0..3).for_each(|_| b.tick());
+    assert_eq!(b.kinds(), [1, 3]);
+}
+
+#[test]
+fn silence_releases_then_stops_and_late_input_is_a_hello() {
+    let mut b = Bench::new();
+    let at = |b: &mut Bench, t: u64| {
+        b.session.tick(ms(t));
+        b.session.acts()
+    };
+    b.session.receive(&watch::input(&input(1, 0)), ms(0));
+    b.session.acts();
+    assert_eq!(at(&mut b, 499), []);
+    assert_eq!(at(&mut b, 500), [Act::Release]);
+    assert_eq!(at(&mut b, 900), []);
+    b.session.receive(&watch::touch(1, Phase::HoldStart, [0.0; 2]), ms(950));
+    assert_eq!(b.session.acts(), [], "nothing would release it");
+    assert_eq!(at(&mut b, 4999), []);
+    assert!(b.session.id().is_some());
+    assert_eq!(at(&mut b, 5000), [Act::Release]);
+    assert_eq!(b.session.id(), None);
+    b.session.put_set(42, &palette(), &set(0, 1));
+    assert_eq!(b.send(), 0);
+    b.session.receive(&watch::input(&input(2, 0)), ms(9000));
+    assert_eq!((b.session.id(), b.session.acts().first()), (Some(43), Some(&Act::Start)));
+    // after the watch's connection was gone only a hello starts
+    b.session.disconnected();
+    assert_eq!(b.session.acts(), [Act::Release]);
+    b.session.receive(&watch::input(&input(3, 0)), ms(9100));
+    assert_eq!(b.session.id(), None);
+}
+
+#[test]
+fn a_far_picture_goes_in_whole_rows_and_waits_its_turn() {
+    let mut b = Bench::new();
+    let look = [0.0, 0.0];
+    assert!(!b.session.wants_far(look, [0.0; 3], ms(0)), "the first set goes first");
+    b.session.put_set(42, &palette(), &set(0, 1));
+    b.tick();
+    assert!(b.session.wants_far(look, [0.0; 3], ms(50)));
+    let mut seed = 1u32;
+    // noise, and a third of one colour: runs longer than a token holds
+    let pixels: Vec<u16> = (0..336 * 336u32).map(|i| if i % 3 == 0 && i < 75_000 { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345); (seed >> 16) as u16 } else { 0x1234 }).collect();
+    b.session.put_far(42, look, [0.0; 3], &pixels, ms(50));
+    let (mut rows, mut out) = (0u16, Vec::new());
+    while rows < 336 {
+        b.now += 50;
+        assert!(b.now < 5000);
+        b.session.receive(&watch::input(&input(1, b.got)), ms(b.now));
+        let mut got = b.got;
+        b.session.send(ms(b.now), |m| {
+            got += m.len() as u32;
+            let u16_at = |at: usize| u16::from_le_bytes([m[at], m[at + 1]]);
+            if m[32] == wire::FAR {
+                assert_eq!(u16_at(41), rows);
+                rows += u16_at(43);
+                out.extend(unpack(&m[45..], usize::from(u16_at(43)) * 336));
+            }
+            true
+        });
+        b.got = got;
+    }
+    assert_eq!(out, pixels);
+    let there = [9.0, 0.0, 0.0];
+    assert!(!b.session.wants_far(look, there, ms(9000)), "not shown yet");
+    b.session.receive(&watch::shown(42, 1, 1, 9), ms(b.now));
+    assert!(b.session.wants_far(look, there, ms(9000)));
+    assert!(!b.session.wants_far(look, there, ms(2049)));
+    assert!(!b.session.wants_far([14.0, 0.0], [7.0, 0.0, 0.0], ms(9000)));
+    assert!(b.session.wants_far([0.0, 15.1], [0.0; 3], ms(9000)));
+}
+
+/// A decoder by the format's table, not by the encoder.
+fn unpack(data: &[u8], count: usize) -> Vec<u16> {
+    let (mut known, mut last, mut out, mut at) = ([0u16; 64], 0u16, Vec::new(), 0);
+    while at < data.len() {
+        let c = data[at];
+        at += 1;
+        let mut n = 1;
+        match c {
+            0..=0x3f => last = known[usize::from(c)],
+            0x80..=0xfe => n = usize::from(c) - 0x7f,
+            _ => {
+                last = if c == 0xff {
+                    at += 2;
+                    u16::from_be_bytes([data[at - 2], data[at - 1]])
+                } else {
+                    let c = u16::from(c);
+                    ((last >> 11) + (c >> 4 & 3) - 2) << 11 | ((last >> 5 & 63) + (c >> 2 & 3) - 2) << 5 | ((last & 31) + (c & 3) - 2)
+                };
+                let (r, g, b) = (last >> 11, last >> 5 & 63, last & 31);
+                known[usize::from((3 * r + 5 * g + 7 * b) % 64)] = last;
+            }
+        }
+        out.extend(std::iter::repeat_n(last, n));
+    }
+    assert_eq!(out.len(), count);
+    out
+}
+
+/// A socket that notes what is asked of it.
+#[derive(Default)]
+struct Wire {
+    opened: u64,
+    said: Vec<String>,
+    binary: usize,
+    closed: Vec<u64>,
+    events: Vec<(u64, Event)>,
+}
+impl Socket for Wire {
+    fn open(&mut self, _: &str) -> Option<u64> {
+        self.opened += 1;
+        Some(self.opened)
+    }
+    fn text(&mut self, _: u64, text: &str) -> Sent {
+        self.said.push(text.into());
+        Sent::Yes
+    }
+    fn binary(&mut self, _: u64, _: &[u8]) -> Sent {
+        self.binary += 1;
+        Sent::Yes
+    }
+    fn close(&mut self, ticket: u64) {
+        self.closed.push(ticket);
+    }
+    fn events(&mut self) -> Vec<(u64, Event)> {
+        std::mem::take(&mut self.events)
+    }
+}
+
+fn relay() -> (Relay, Wire) {
+    (Relay::new(Access::parse("url = wss://example.invalid/game\nkey=a\"b\n").ok().unwrap()), Wire::default())
+}
+const DEVICE: &str = r#"{"type":"device","connected":true}"#;
+
+impl Wire {
+    fn tell(&mut self, events: impl IntoIterator<Item = Event>) {
+        let ticket = self.opened;
+        self.events.extend(events.into_iter().map(|e| (ticket, e)));
+    }
+}
+
+#[test]
+fn the_relay_signs_in_before_anything_else() {
+    let (mut r, mut w) = relay();
+    assert_eq!(r.step(&mut w, false, ms(0)), []);
+    assert_eq!(w.opened, 0);
+    r.step(&mut w, true, ms(0));
+    w.tell([Event::Open, Event::Binary(vec![1])]);
+    assert_eq!(r.step(&mut w, true, ms(50)), []);
+    assert_eq!(w.said, [r#"{"type":"auth","key":"a\"b"}"#]);
+    assert!(!r.send(&mut w, &[1]) && w.binary == 0);
+    w.tell([Event::Text(r#"{"type":"hint","connected":true}"#.into()), Event::Text(r#"{ "type" : "device", "connected" : false }"#.into()), Event::Text(DEVICE.into()), Event::Binary(vec![2])]);
+    assert_eq!(r.step(&mut w, true, ms(100)), [News::Watch(false), News::Watch(true), News::Message(vec![2])]);
+    assert!(r.send(&mut w, &[1]));
+    assert_eq!(r.step(&mut w, false, ms(150)), [News::Watch(false)]);
+    assert_eq!(w.closed, [1]);
+}
+
+#[test]
+fn a_lost_connection_is_tried_again_after_growing_pauses() {
+    let (mut r, mut w) = relay();
+    let (mut tries, mut now) = (Vec::new(), 0);
+    while tries.len() < 9 {
+        let before = w.opened;
+        r.step(&mut w, true, ms(now));
+        if w.opened > before {
+            tries.push(now / 1000);
+            w.tell([Event::Closed(None)]);
+        }
+        now += 50;
+    }
+    assert_eq!(tries.windows(2).map(|t| t[1] - t[0]).collect::<Vec<_>>(), [5, 10, 20, 40, 80, 160, 300, 300]);
+    // short stays do not shorten the pause, a steady one does
+    for (stay, pause) in [(ms(1000), 300), (STEADY, FIRST.as_secs())] {
+        w.tell([Event::Open, Event::Text(DEVICE.into())]);
+        w.events.retain(|e| e.1 != Event::Closed(None));
+        r.step(&mut w, true, ms(now));
+        now += stay.as_millis() as u64;
+        w.tell([Event::Closed(Some(1006))]);
+        assert_eq!(r.step(&mut w, true, ms(now)), [News::Watch(false)]);
+        let (from, before) = (now, w.opened);
+        while w.opened == before {
+            now += 50;
+            r.step(&mut w, true, ms(now));
+        }
+        assert_eq!((now - from) / 1000, pause);
+    }
+    // no answer to the sign-in
+    w.tell([Event::Open]);
+    r.step(&mut w, true, ms(now));
+    r.step(&mut w, true, ms(now) + ANSWER);
+    assert_eq!(w.closed, [w.opened]);
+}
+
+#[test]
+fn replaced_and_refused_are_never_tried_again_by_themselves() {
+    for (code, news) in [(4000, News::Replaced), (4003, News::Refused)] {
+        let (mut r, mut w) = relay();
+        r.step(&mut w, true, ms(0));
+        w.tell([Event::Open, Event::Closed(Some(code))]);
+        assert_eq!(r.step(&mut w, true, ms(50)), [news]);
+        (0..100_000).for_each(|t| drop(r.step(&mut w, true, ms(t * 50))));
+        assert_eq!(w.opened, 1);
+        r.step(&mut w, false, ms(1));
+        r.step(&mut w, true, ms(2));
+        assert_eq!(w.opened, 2, "after the permission was turned off and on");
+    }
+}
+
+#[test]
+fn a_key_travels_only_encrypted() {
+    assert!(Access::parse("url=ws://example.invalid\nkey=x").is_err());
+    assert!(Access::parse("url=wss://example.invalid\nkey=").is_err());
+}
+
+#[test]
+fn no_set_the_watch_would_drop_leaves_the_encoder() {
+    let good = set(0, 1).records[0];
+    let bad = [Record { width: 0, ..good }, Record { height: 0, ..good }, Record { width: 256, ..good }, Record { at: [32_760, 0, 0], ..good }, Record { at: [0, -40_000, 0], ..good }];
+    let m = wire::faces(1, [0; 3], bad.into_iter().chain(vec![good; 1600]).map(|r| (r, 9)));
+    let count = usize::from(u16::from_le_bytes([m[49], m[50]]));
+    assert_eq!((count, m.len()), (1500, 51 + 1500 * 12));
+    assert!(m[51..].chunks_exact(12).all(|r| r == &good.bytes(9)[..]));
+}
+
+#[test]
+fn a_standing_players_set_counts_from_the_feet() {
+    for feet in [-61.0_f64, 0.0, 64.0, 72.5] {
+        let pose = watch_host::scene::Pose { eye: [-0.5, feet + f64::from(1.62_f32), 3.5], yaw: 0.0, pitch: 0.0 };
+        assert_eq!(watch_host::faces::origin(&pose), [-1, feet.floor() as i32, 3]);
+    }
+}
+
+/// Sends until the last of `kind` left, the watch counting nothing.
+fn send_without_input(b: &mut Bench, ticks: u32) {
+    b.answers = false;
+    (0..ticks).for_each(|_| b.tick());
+    b.answers = true;
+}
+
+#[test]
+fn a_set_the_watch_counted_and_did_not_show_goes_again_as_a_new_one() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(1, 3));
+    // stalled: no time runs while the watch has not counted the last byte
+    send_without_input(&mut b, 80);
+    assert_eq!(b.kinds(), [1, 2, 3]);
+    let counted = b.now;
+    while b.kinds().len() == 3 {
+        b.tick();
+        assert!(b.now < counted + 2500);
+    }
+    assert_eq!(b.kinds(), [1, 2, 3, 3]);
+    assert!((counted + 2000..=counted + 2100).contains(&b.sent[3].0), "{:?}", b.sent);
+    b.session.receive(&watch::shown(42, 1, 0, 30), ms(b.now));
+    assert!(!b.session.wants_set(), "the old id is not the one in flight");
+    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
+    assert!(b.session.wants_set());
+    (0..60).for_each(|_| b.tick());
+    assert_eq!(b.kinds().len(), 4, "a shown set is not sent again");
+}
+
+#[test]
+fn a_far_picture_not_shown_is_due_again_and_the_other_id_ends_no_wait() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(1, 3));
+    (0..3).for_each(|_| b.tick());
+    b.session.receive(&watch::shown(42, 1, 0, 30), ms(b.now));
+    assert!(b.session.wants_far([0.0; 2], [0.0; 3], ms(b.now)));
+    b.session.put_far(42, [0.0; 2], [0.0; 3], &vec![0; wire::FAR_SIDE * wire::FAR_SIDE], ms(b.now));
+    b.session.put_set(42, &palette(), &set(0, 3));
+    (0..10).for_each(|_| b.tick());
+    let start = b.now;
+    // the set's swap repeats far 0: the far picture is still awaited
+    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
+    assert!(b.session.wants_set() && !b.session.wants_far([90.0, 0.0], [0.0; 3], ms(b.now + 3000)));
+    // and the set's id repeated is no new set
+    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
+    assert!(b.session.wants_set());
+    while !b.session.wants_far([0.0; 2], [0.0; 3], ms(b.now)) {
+        b.tick();
+        assert!(b.now < start + 2500, "a dropped far picture stays awaited");
+    }
+    assert!(b.now + 500 >= start + 2000);
+}

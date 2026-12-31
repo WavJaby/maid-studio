@@ -1,4 +1,4 @@
-//! HorizonWatch probe (plan/mods/watch W1). Driven by lines appended to `<game>/watch-probe.txt`; answers on stderr as `[watch] ...`.
+//! HorizonWatch: Minecraft on a watch. The game shows the watch the faces around the player and takes its walking, looking and touching.
 /// Not `eprintln!`: it panics once the launcher holding the other end of the pipe is closed, and that ends the game.
 macro_rules! say {
     ($($a:tt)*) => {{
@@ -7,161 +7,150 @@ macro_rules! say {
 }
 
 mod aim;
+#[cfg(watch_probe)]
 mod blocks;
 mod camera;
+pub mod faces;
 mod input;
+mod link;
+#[cfg(watch_probe)]
+mod png;
+#[cfg(watch_probe)]
+mod probe;
+mod qoi;
+mod route;
+pub mod scene;
+mod session;
+pub mod set;
+pub mod shapes;
+#[cfg(watch_probe)]
+mod standin;
+#[cfg(watch_probe)]
 mod stats;
+pub mod textures;
+mod wire;
+mod world;
 
 // public: the mixin helpers call them from inside the game
 pub use camera::{Shot, VIEW_ID, after_submit, arrived, begin_shot, end_shot, format, free_buffer, set_poll, unreadable, view_request};
+pub use scene::Quad;
+pub use world::{quads, wants_quads};
 
 use mod_api::{self, *};
 use std::path::PathBuf;
-use std::sync::OnceLock;
-
-static CONTROL: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(Default)]
-struct HorizonWatch {
-    read: std::sync::atomic::AtomicUsize,
-    /// Last pick and break state said, so that only changes are printed.
-    picked: std::sync::Mutex<String>,
-    breaking: std::sync::Mutex<String>,
-}
+struct HorizonWatch;
 
 #[mod_api::horizon_mod]
 impl Hooks for HorizonWatch {
-    fn register(&self, _: &mut dyn Registrar, context: &RegistrationContext) {
+    fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
         match context.instance_dir() {
             Ok(InstanceDirectory::Windows(units)) => {
                 use std::os::windows::ffi::OsStringExt;
-                let _ = CONTROL.set(PathBuf::from(std::ffi::OsString::from_wide(units)).join("watch-probe.txt"));
+                let game = PathBuf::from(std::ffi::OsString::from_wide(units));
+                #[cfg(watch_probe)]
+                let _ = probe::CONTROL.set(game.join("watch-probe.txt"));
+                link::folder(game);
             }
-            _ => say!("no game folder: the probe cannot be driven"),
+            _ => say!("no game folder: no access file, no link"),
         }
+        let permission = SettingSpec::toggle(link::REMOTE, "Let the watch play", false).tooltip("The watch may move this character whenever a world is open. Kept until turned off here or by the key.");
+        let limit = faces::LIMIT as f64;
+        let solid = SettingSpec::range(link::SOLID, "Solid leaves above (faces)", 300.0, limit, 100.0, limit).tooltip("A lower number draws faster on the watch and loses the holes in the leaves.");
+        for setting in [permission, solid] {
+            if let Err(e) = registrar.register_setting(setting) {
+                say!("setting: {e}");
+            }
+        }
+        registrar.register_key_mapping(KeyRegistration::new(link::KEY, "key.keyboard.end").label("End the watch's control").context(KeyConflictContext::InGame));
     }
 
     fn render_frame_pre(&self, host: &mut dyn ClientHost, _: &mut RenderFramePreEvent) {
-        input::watchdog(host);
+        #[cfg(watch_probe)]
+        probe::watchdog(host);
         let pose = host.local_player().and_then(|player| {
             let eye = player.entity().eye_position(host)?;
             let [yaw, pitch] = host.local_rotation()?;
             Some((eye, yaw, pitch))
         });
         camera::pose(pose);
+        world::frame(host);
     }
 
     fn render_frame_post(&self, _: &mut dyn ClientHost, _: &mut RenderFramePostEvent) {
         camera::frame_done();
+        #[cfg(watch_probe)]
         stats::frame();
     }
 
+    fn gui_render_post(&self, host: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+        let Some(line) = link::sign(host) else { return };
+        let width = event.batch.text_width(&line);
+        let left = (event.batch.size()[0] - width) / 2.0;
+        event.batch.fill([left - 4.0, 2.0, width + 8.0, 13.0], if link::running() { 0xc0a0_2020 } else { 0x8000_0000 });
+        event.batch.text(&line, [left, 5.0], 0xffff_ffff, true);
+    }
+
+    fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        link::before(host);
+    }
+
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
-        self.commands(host);
-        input::tick(host);
-        input::watchdog(host);
-        let state = host.local_player().and_then(|p| p.block_breaking(host));
-        let state = match state {
-            Some(BlockBreakingState::Breaking { position, progress, .. }) => format!("{} {} {} progress={progress:.1}", position.x, position.y, position.z),
-            _ => "idle".into(),
-        };
-        changed(&self.breaking, "breaking", state);
+        #[cfg(watch_probe)]
+        probe::tick(host);
+        link::after(host);
+    }
+
+    fn websocket_event(&self, _: &mut dyn ClientHost, event: &mut WebsocketEventEvent<'_>) {
+        link::event(event.ticket.0, event.event);
+    }
+
+    fn client_player_logging_out(&self, host: &mut dyn ClientHost, _: &mut ClientPlayerLoggingOutEvent) {
+        input::release(host);
+        link::left();
+        world::leave();
+    }
+
+    fn screen_opening(&self, host: &dyn ClientHost, event: &mut ScreenOpeningEvent<'_>) -> Option<ScreenOpening> {
+        link::keeps_playing(host, event.new.id).then_some(ScreenOpening::Cancel)
     }
 
     fn client_crosshair(&self, host: &mut dyn ClientHost, event: &mut ClientCrosshairEvent<'_>) {
         let Some(point) = input::aim() else { return };
         *event.target = aim::pick(host, point);
-        changed(&self.picked, "aim", aim::name(event.target.as_ref()));
+        #[cfg(watch_probe)]
+        probe::picked(event.target.as_ref());
     }
 
     fn movement_input_v2(&self, _: &dyn ClientHost, event: &mut MovementInputV2Event) {
-        if let Some([forward, sideways]) = input::walk() {
-            (event.forward, event.strafe) = (forward, sideways);
+        if let Some(m) = input::movement() {
+            [event.forward, event.strafe] = m.walk;
+            event.jump |= m.jump;
+            event.sneak |= m.sneak;
+            event.sprint |= m.sprint;
         }
     }
 
     fn client_block_changed(&self, _: &dyn ClientHost, event: &mut ClientBlockChangedEvent<'_>) {
+        #[cfg(watch_probe)]
         blocks::changed([event.pos.x, event.pos.y, event.pos.z], event.predicted);
+        world::changed([event.pos.x, event.pos.y, event.pos.z]);
     }
 
     fn client_chunk_load(&self, _: &mut dyn ClientHost, event: &mut ClientChunkLoadEvent<'_>) {
+        #[cfg(watch_probe)]
         blocks::client_load(event.chunk);
+        world::loaded(event.chunk);
     }
 
+    #[cfg(watch_probe)]
     fn client_chunk_unload(&self, _: &mut dyn ClientHost, _: &mut ClientChunkUnloadEvent<'_>) {
         blocks::client_unload();
     }
 
+    #[cfg(watch_probe)]
     fn chunk_load(&self, _: &mut dyn ServerHost, _: &mut ChunkLoadEvent<'_>) {
         blocks::server_load();
-    }
-}
-
-impl HorizonWatch {
-    /// The new whole lines of the control file.
-    fn commands(&self, host: &mut dyn ClientHost) {
-        use std::sync::atomic::Ordering::Relaxed;
-        let Some(text) = CONTROL.get().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
-        let done = self.read.load(Relaxed).min(text.len());
-        let Some(end) = text[done..].rfind('\n') else { return };
-        self.read.store(done + end + 1, Relaxed);
-        for line in text[done..done + end].lines() {
-            command(host, line.trim_end());
-        }
-    }
-}
-
-fn changed(last: &std::sync::Mutex<String>, what: &str, now: String) {
-    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-    if *last != now {
-        say!("{what} {now}");
-        *last = now;
-    }
-}
-
-fn pair(text: &str) -> Option<[f32; 2]> {
-    let (a, b) = text.split_once(',')?;
-    Some([a.parse().ok()?, b.parse().ok()?])
-}
-
-fn command(host: &mut dyn ClientHost, line: &str) {
-    say!("command {line}");
-    let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
-    match name {
-        "view" => camera::switch(rest != "off", rest == "wide"),
-        "save" => camera::save_next(rest.into()),
-        "release" => input::release(rest == "on"),
-        // turn YAW,PITCH (degrees from where the view is)
-        "turn" => pair(rest).map_or_else(|| say!("turn: bad {rest}"), |d| input::turn(host, d)),
-        "cap" => {
-            let set = rest.parse().map(|fps| host.set_client_option(ClientOption::MaxFps, ClientOptionValue::Int(fps)));
-            say!("cap {set:?}");
-        }
-        "blocks" => blocks::time(host, rest),
-        "keep" => blocks::keep(host),
-        "check" => blocks::check(host, rest),
-        "measure" => {
-            let (label, seconds) = rest.split_once(' ').unwrap_or((rest, "8"));
-            stats::start(label, seconds.parse().unwrap_or(8.0));
-        }
-        // drive stop | drive [forward] [jump] [attack] [use] [walk=FORWARD,SIDEWAYS] [aim=U,V]
-        "drive" => {
-            let message = (rest != "stop").then(|| {
-                let mut m = input::Message::default();
-                for word in rest.split_whitespace() {
-                    match word {
-                        "forward" => m.held[0] = true,
-                        "jump" => m.held[1] = true,
-                        "attack" => m.held[2] = true,
-                        "use" => m.held[3] = true,
-                        _ if word.starts_with("walk=") => m.walk = pair(&word[5..]),
-                        _ => m.aim = word.strip_prefix("aim=").and_then(pair),
-                    }
-                }
-                m
-            });
-            input::drive(message);
-        }
-        _ => say!("unknown command {name}"),
     }
 }

@@ -1,13 +1,14 @@
 id = "horizon_watch"
 name = "HorizonWatch"
 version = "0.1.0"
-description = "Probe of the PC side of Minecraft on a watch: camera pictures, block reads, input"
+description = "Plays Minecraft from a watch: faces and pictures out, walking, looking and touching in, only while allowed"
 authors = []
 api = "0.2"
 side = "client"
 capabilities = ["registries"]
 
 [native]
+websocket = true
 game = "26.4.1"
 horizon = "be6640c2bbde1c7b1791a5e1823f04be64f3f2f8"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
@@ -26,3 +27,14 @@ target = "horizon_mod_render::render::world_view_drawn"
 kind = "HEAD"
 helper = "src/mixins/drawn.rs"
 bindings = [{ name = "view", ty = "&mut WorldViewDrawn<'_>", value = "&mut *view" }]
+
+# block_sprites gives no quads of crossed planes and turned elements; the baked models behind it have them all
+[[native.mixin]]
+id = "shapes"
+target = "horizon_client::game::native_block_sprites::Game<'_>::block_sprites"
+kind = "HEAD"
+helper = "src/mixins/shapes.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "blocks", ty = "&[horizon_world::registry::BlockStateId]", value = "blocks" },
+]

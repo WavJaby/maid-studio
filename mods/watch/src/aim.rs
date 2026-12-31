@@ -2,9 +2,15 @@
 //! while the view stays. The game silently keeps its own pick for an unreachable answer, so out of reach is answered as a miss.
 use mod_api::{BlockHit, BlockPos, BlockFace, ClientHost, ClipBlock, ClipFluid, CrosshairTarget};
 
-/// Vanilla survival reach (the interaction range attributes are not read here).
-const BLOCK_REACH: f64 = 4.5;
-const ENTITY_REACH: f64 = 3.0;
+/// Where attack and use act.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Aim {
+    /// A point of the watch's picture, 0 to 1 from its top left.
+    #[cfg_attr(not(watch_probe), expect(dead_code))]
+    Point([f32; 2]),
+    /// A direction, whatever the view does meanwhile.
+    Look([f32; 2]),
+}
 /// tan(70 deg / 2): the camera's picture is square.
 const HALF: f64 = 0.700_207_538;
 
@@ -33,22 +39,28 @@ fn enter(from: [f64; 3], d: [f64; 3], [min, max]: [[f64; 3]; 2]) -> Option<f64> 
 }
 
 /// What the point of the picture meets within reach: the nearer of a block's outline and an entity's box.
-pub fn pick(host: &dyn ClientHost, point: [f32; 2]) -> Option<CrosshairTarget> {
+pub fn pick(host: &dyn ClientHost, aim: Aim) -> Option<CrosshairTarget> {
     let me = host.local_player()?.entity();
+    let living = host.living(me)?;
+    let reach = |of: &str| living.attribute_value(host, of).unwrap_or(0.0);
+    let (block_reach, entity_reach) = (reach("minecraft:block_interaction_range"), reach("minecraft:entity_interaction_range"));
     let from = me.eye_position(host)?;
-    let d = ray(host.local_rotation()?, point);
+    let d = match aim {
+        Aim::Point(point) => ray(host.local_rotation()?, point),
+        Aim::Look(look) => ray(look, [0.5; 2]),
+    };
     let at = |s: f64| -> [f64; 3] { std::array::from_fn(|i| from[i] + d[i] * s) };
     let level = host.level(host.dimension())?;
-    let hit = level.clip(host, from, at(BLOCK_REACH), ClipBlock::Outline, ClipFluid::None).filter(|h| !h.miss);
+    let hit = level.clip(host, from, at(block_reach), ClipBlock::Outline, ClipFluid::None).filter(|h| !h.miss);
     let block_at = hit.as_ref().map_or(f64::MAX, |h| (0..3).map(|i| (h.location[i] - from[i]).powi(2)).sum::<f64>().sqrt());
-    let end = at(ENTITY_REACH);
+    let end = at(entity_reach);
     let entity = level
         .entities_in(host, std::array::from_fn(|i| from[i].min(end[i]) - 2.0), std::array::from_fn(|i| from[i].max(end[i]) + 2.0))
         .unwrap_or_default()
         .into_iter()
         .filter(|&e| e != me)
         .filter_map(|e| Some((e, enter(from, d, e.bounding_box(host)?)?)))
-        .filter(|&(_, s)| s <= ENTITY_REACH && s < block_at)
+        .filter(|&(_, s)| s <= entity_reach && s < block_at)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((entity, s)) = entity {
         return Some(CrosshairTarget::Entity { entity, point: at(s) });
@@ -68,6 +80,7 @@ pub fn pick(host: &dyn ClientHost, point: [f32; 2]) -> Option<CrosshairTarget> {
 }
 
 /// `block x y z`, `entity id` or `nothing`.
+#[cfg(watch_probe)]
 pub fn name(target: Option<&CrosshairTarget>) -> String {
     match target {
         Some(CrosshairTarget::Block { pos, .. }) => format!("block {} {} {}", pos.x, pos.y, pos.z),
