@@ -1,7 +1,8 @@
 //! The watch link in the game: permission, access file, the sign on the screen, and the session's needs met from the world, the camera and the input.
 use crate::aim::{self, Aim};
 use crate::input::{self, Move};
-use crate::route::{Access, Event, News, Relay, Route, Sent, Socket};
+use crate::local::LocalSocket;
+use crate::route::{Access, Dial, Event, News, Relay, Route, Sent, Socket};
 use crate::session::{Act, Session};
 use crate::set::Set;
 use crate::textures::Palette;
@@ -32,6 +33,8 @@ struct Link {
     begin: Instant,
     session: Session,
     route: Option<(Stamp, Relay)>,
+    /// The socket to a relay on this PC; the game's own serves every other.
+    local: LocalSocket,
     /// The access file another game or a wrong key stopped: no new try with it until the permission was off.
     stopped: Option<Stamp>,
     /// The world was left since the last tick: the game dropped the socket with it, without a word.
@@ -55,6 +58,7 @@ fn with<R>(f: impl FnOnce(&mut Link) -> R) -> R {
         begin: Instant::now(),
         session: Session::new(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(1, |d| d.as_secs() as u32)),
         route: None,
+        local: LocalSocket::default(),
         stopped: None,
         left: false,
         looked: None,
@@ -84,7 +88,8 @@ impl GameSocket<'_> {
     }
 }
 impl Socket for GameSocket<'_> {
-    fn open(&mut self, url: &str) -> Option<u64> {
+    fn open(&mut self, to: &Dial) -> Option<u64> {
+        let Dial::Game(url) = to else { return None };
         self.0.websocket_open(url, 0).map(|t| t.0).ok()
     }
     fn text(&mut self, ticket: u64, text: &str) -> Sent {
@@ -113,13 +118,13 @@ pub fn event(ticket: u64, event: &WebSocketEvent) {
     lock(&EVENTS).push((ticket, event));
 }
 
-/// The game's socket, or the gate's stand-in.
-fn on_socket<R>(host: &mut dyn ClientHost, f: impl FnOnce(&mut dyn Socket) -> R) -> R {
+/// The route's socket: ours to this PC (`own`), else the game's; or the gate's stand-in.
+fn on_socket<R>(host: &mut dyn ClientHost, own: bool, local: &mut LocalSocket, f: impl FnOnce(&mut dyn Socket) -> R) -> R {
     #[cfg(watch_probe)]
     if let Some(other) = lock(&crate::standin::STANDIN).as_mut() {
         return f(other);
     }
-    f(&mut GameSocket(host))
+    if own { f(local) } else { f(&mut GameSocket(host)) }
 }
 
 pub fn running() -> bool {
@@ -175,8 +180,11 @@ pub fn before(host: &mut dyn ClientHost) {
     with(|l| {
         let now = l.begin.elapsed();
         let left = std::mem::take(&mut l.left);
-        l.access(on);
-        let news = l.route.as_mut().map(|(_, route)| on_socket(host, |socket| route.step(socket, on && playing && !left, now))).unwrap_or_default();
+        l.access(host, on, now);
+        let news = match &mut l.route {
+            Some((_, route)) => on_socket(host, route.local(), &mut l.local, |socket| route.step(socket, on && playing && !left, now)),
+            None => Vec::new(),
+        };
         for news in news {
             match news {
                 News::Watch(true) => l.status = "waiting for the watch",
@@ -218,7 +226,7 @@ pub fn before(host: &mut dyn ClientHost) {
 
 impl Link {
     /// Keeps the route in step with the permission and the access file, looked at once a second.
-    fn access(&mut self, on: bool) {
+    fn access(&mut self, host: &mut dyn ClientHost, on: bool, now: Duration) {
         if !on {
             // forgets a refusal: turning it on again is the player's word to try once more
             if self.looked.take().is_some()
@@ -233,20 +241,23 @@ impl Link {
             return;
         }
         self.looked = Some(Instant::now());
-        let now = stamp();
+        let file = stamp();
         // a changed file waits for the running connection to end by itself
-        if self.route.as_ref().is_some_and(|(of, _)| Some(of) == now.as_ref()) || self.session.id().is_some() {
+        if self.route.as_ref().is_some_and(|(of, _)| Some(of) == file.as_ref()) || self.session.id().is_some() {
             return;
         }
-        self.route = None;
-        let Some(now) = now else {
+        // signed in without a `hello` yet, or still joining: the old connection does not outlive its file
+        if let Some((_, mut route)) = self.route.take() {
+            on_socket(host, route.local(), &mut self.local, |socket| route.step(socket, false, now));
+        }
+        let Some(file) = file else {
             self.status = "no config/horizon_watch/link.txt";
             return;
         };
-        if self.stopped.as_ref() == Some(&now) {
+        if self.stopped.as_ref() == Some(&file) {
             return;
         }
-        if refused().as_ref() == Some(&now) {
+        if refused().as_ref() == Some(&file) {
             self.status = "stopped: the key was refused";
             return;
         }
@@ -254,7 +265,7 @@ impl Link {
         match Access::parse(&text) {
             Ok(access) => {
                 self.status = "connecting";
-                self.route = Some((now, Relay::new(access)));
+                self.route = Some((file, Relay::new(access)));
             }
             Err(why) => self.status = why,
         }
@@ -339,7 +350,7 @@ pub fn after(host: &mut dyn ClientHost) {
         });
         if let Some((_, route)) = &mut l.route {
             let session = &mut l.session;
-            on_socket(host, |socket| session.send(now, |message| route.send(socket, message)));
+            on_socket(host, route.local(), &mut l.local, |socket| session.send(now, |message| route.send(socket, message)));
         }
         l.session.id().filter(|_| l.session.wants_far(look, eye, now))
     });

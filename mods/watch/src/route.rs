@@ -1,5 +1,6 @@
 //! How messages reach the watch. `Route` is all the rest of the mod knows; `Relay` is the backend between: connection, sign-in, its own texts,
 //! close codes, when to try again. The socket under it and the time are handed in.
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 
 #[derive(Debug, PartialEq)]
@@ -21,7 +22,7 @@ pub trait Route {
 
 /// A WebSocket client; at most one connection at a time matters, `ticket` tells it from earlier ones.
 pub trait Socket {
-    fn open(&mut self, url: &str) -> Option<u64>;
+    fn open(&mut self, to: &Dial) -> Option<u64>;
     fn text(&mut self, ticket: u64, text: &str) -> Sent;
     fn binary(&mut self, ticket: u64, data: &[u8]) -> Sent;
     fn close(&mut self, ticket: u64);
@@ -67,18 +68,40 @@ enum State {
     Stopped,
 }
 
+/// Where the relay is. No Debug: an address may not reach a log.
+#[derive(Clone, PartialEq)]
+pub enum Dial {
+    /// Encrypted, through the game's socket.
+    Game(String),
+    /// Through our own socket, at this parsed address of this PC; the path is empty or starts with `/`.
+    Local { address: SocketAddrV4, path: String },
+}
+
+/// The key travels unencrypted to a `ws://` address, so that is 127.0.0.1 written as such and nothing else: no name, no user part, no
+/// other 127.x, compared after parsing, never by how the url begins.
+fn dial(url: String) -> Option<Dial> {
+    if url.starts_with("wss://") {
+        return Some(Dial::Game(url));
+    }
+    let rest = url.strip_prefix("ws://")?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let address: SocketAddrV4 = authority.parse().ok()?;
+    let plain = path.bytes().all(|b| b.is_ascii_graphic() && b != b'#');
+    (*address.ip() == Ipv4Addr::LOCALHOST && address.port() != 0 && plain).then(|| Dial::Local { address, path: path.to_owned() })
+}
+
 /// Address and key. No Debug: neither may reach a log.
 pub struct Access {
-    url: String,
+    to: Dial,
     key: String,
 }
 
 impl Access {
-    /// Two lines `url=` and `key=`; the key travels only encrypted.
+    /// Two lines `url=` and `key=`; the key travels encrypted or stays on this PC.
     pub fn parse(text: &str) -> Result<Self, &'static str> {
         let field = |name: &str| text.lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == name).map(|(_, v)| v.trim().to_owned()).filter(|v| !v.is_empty());
         let (url, key) = (field("url").ok_or("no url")?, field("key").ok_or("no key")?);
-        if url.starts_with("wss://") { Ok(Self { url, key }) } else { Err("the url is not wss://") }
+        dial(url).map(|to| Self { to, key }).ok_or("the url is neither wss:// nor ws://127.0.0.1:port")
     }
 }
 
@@ -91,6 +114,11 @@ pub struct Relay {
 impl Relay {
     pub fn new(access: Access) -> Self {
         Self { access, state: State::Off, pause: FIRST }
+    }
+
+    /// The relay is on this PC: our own socket, not the game's.
+    pub fn local(&self) -> bool {
+        matches!(self.access.to, Dial::Local { .. })
     }
 
     /// Lost or never there: again after a pause that grows. Told only if the watch may have been there.
@@ -160,7 +188,7 @@ impl Route for Relay {
                 self.lost(now, &mut news);
             }
             State::Wait(until) if now < until => {}
-            State::Off | State::Wait(_) => match socket.open(&self.access.url) {
+            State::Off | State::Wait(_) => match socket.open(&self.access.to) {
                 Some(ticket) => self.state = State::Joining(ticket, now),
                 None => self.lost(now, &mut news),
             },

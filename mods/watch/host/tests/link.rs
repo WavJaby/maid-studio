@@ -1,7 +1,7 @@
 //! The messages, the sender's rules, the session and the relay, each with the time handed in.
 use std::time::Duration;
 use watch_host::faces::{Cut, Material, Record};
-use watch_host::route::{ANSWER, Access, Event, FIRST, News, Relay, Route, STEADY, Sent, Socket};
+use watch_host::route::{ANSWER, Access, Dial, Event, FIRST, News, Relay, Route, STEADY, Sent, Socket};
 use watch_host::session::{Act, RATE, Session, WINDOW};
 use watch_host::set::{Set, Times};
 use watch_host::textures::{Assigned, Palette};
@@ -258,6 +258,28 @@ fn only_the_newest_pose_waits_and_a_look_set_is_not_lost_with_an_older_one() {
     assert_eq!(look(&mut b, [50.0, 0.0]), Some([50.0, 0.0]));
 }
 
+/// A message well over one tick's budget (7,500 bytes) leaves the credit negative: the pose of each following tick still goes, and is charged.
+#[test]
+fn a_pose_leaves_in_its_tick_however_far_the_credit_is_behind() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(0, 1));
+    b.tick();
+    b.session.receive(&watch::shown(42, 1, 0, 30), ms(b.now));
+    b.tick();
+    b.session.put_set(42, &palette(), &set(0, 1500));
+    b.tick();
+    assert_eq!(b.sent.last().map(|s| s.1), Some(wire::FACES), "one message of over 18,000 bytes");
+    // the next set waits for the credit, the pose does not
+    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
+    b.session.put_set(42, &palette(), &set(0, 1));
+    for (tick, then) in [vec![wire::POSE], vec![wire::POSE, wire::FACES]].into_iter().enumerate() {
+        let before = b.sent.len();
+        b.session.put_pose(Pose { tick: tick as u32, ..Pose::default() });
+        b.tick();
+        assert_eq!(b.kinds()[before..], then, "tick {tick}");
+    }
+}
+
 #[test]
 fn a_refused_message_is_offered_again() {
     let mut b = Bench::new();
@@ -374,7 +396,7 @@ struct Wire {
     events: Vec<(u64, Event)>,
 }
 impl Socket for Wire {
-    fn open(&mut self, _: &str) -> Option<u64> {
+    fn open(&mut self, _: &Dial) -> Option<u64> {
         self.opened += 1;
         Some(self.opened)
     }

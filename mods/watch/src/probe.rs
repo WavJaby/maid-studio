@@ -139,6 +139,11 @@ fn command(host: &mut dyn ClientHost, line: &str) {
                 say!("turn: {turned:?}");
             }
         }
+        // the game's own option
+        "autojump" => {
+            let set = host.set_client_option(ClientOption::AutoJump, ClientOptionValue::Bool(rest == "on"));
+            say!("AUTOJUMP {rest} {set:?}");
+        }
         "cap" => {
             let set = rest.parse().map(|fps| host.set_client_option(ClientOption::MaxFps, ClientOptionValue::Int(fps)));
             say!("cap {set:?}");
@@ -161,7 +166,7 @@ fn command(host: &mut dyn ClientHost, line: &str) {
         // PATH [CLOSE CODE]: before the permission is on
         "standin" => {
             let (path, code) = rest.split_once(' ').unwrap_or((rest, ""));
-            let new = standin::Standin::new(path, code.parse().ok());
+            let new = standin::Standin::new(path, code.parse().ok(), "gate", Some(input::held));
             say!("STANDIN ready {}", new.is_ok());
             *standin::STANDIN.lock().unwrap_or_else(|e| e.into_inner()) = new.ok();
         }

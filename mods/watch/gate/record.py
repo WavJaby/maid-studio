@@ -5,6 +5,8 @@ import sys
 
 NAMES = {1: "world", 2: "textures", 3: "faces", 4: "pose", 6: "far", 128: "hello", 129: "input", 130: "touch", 132: "shown"}
 TO_WATCH, FROM_WATCH, TEXT = 0, 1, 2
+# the relay's limit of unacknowledged bytes (src/session.rs WINDOW)
+WINDOW = 32 * 1024
 
 
 def records(path):
@@ -43,6 +45,32 @@ def first(path):
     return "OK " + " ".join(f"{k}={v}" for k, v in sizes.items()) + f" records={count} origin={x},{y},{z}"
 
 
+def gaps(records_):
+    """Client ticks missing between consecutive poses of one session: (poses, gaps, ticks missing, gaps with the window full).
+    Full = at some point between the two poses the bytes not yet counted by the watch left no room for a pose."""
+    poses = count = missing = full = 0
+    last = None
+    sent = got = worst = 0
+    for _, kind, body in records_:
+        if kind == FROM_WATCH and body[32] == 129:
+            got = min(struct.unpack_from("<I", body, 33 + 4)[0], sent) if len(body) >= 41 else got
+        if kind != TO_WATCH:
+            continue
+        if body[32] == 1:
+            last, sent, got, worst = None, 0, 0, 0
+        if body[32] == 4:
+            tick = struct.unpack_from("<I", body, 33)[0]
+            poses += 1
+            if last is not None and tick > last + 1:
+                count += 1
+                missing += tick - last - 1
+                full += worst + len(body) > WINDOW
+            last, worst = tick, 0
+        sent += len(body)
+        worst = max(worst, sent - got)
+    return poses, count, missing, full
+
+
 def walk(path):
     all_ = list(records(path))
     poses = [(ms, body) for ms, kind, body in all_ if kind == TO_WATCH and body[32] == 4]
@@ -54,7 +82,8 @@ def walk(path):
     pitched = len({struct.unpack_from("<I", body, 33)[0] for _, kind, body in all_ if kind == TO_WATCH and body[32] == 6 and struct.unpack_from("<h", body, 39)[0]})
     seconds = (all_[-1][0] - all_[0][0]) / 1000
     walked = sum(s for s in steps if s < 1)
-    result = f"seconds={seconds:.1f} poses={len(poses)} walked={walked:.1f} look_set={looks} pitched_far={pitched}"
+    _, count, missing, full = gaps(all_)
+    result = f"seconds={seconds:.1f} poses={len(poses)} walked={walked:.1f} look_set={looks} pitched_far={pitched} gaps={count} ticks_missing={missing} window_full={full}"
     return ("OK " if walked > 5 and looks >= 1 and pitched >= 1 else "BAD ") + result
 
 

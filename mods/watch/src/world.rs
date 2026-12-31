@@ -1,7 +1,9 @@
 //! The mod side of the face sets: keeps the cells around the player current, answers what a set asks, runs the thread that makes them.
 use crate::faces::{self, Limit, REACH};
 use crate::link;
-use crate::scene::{Pose, Quad, Region, Scene, Sprite, State, UNKNOWN, WATER_TINT};
+#[cfg(watch_probe)]
+use crate::scene::Scene;
+use crate::scene::{Pose, Quad, Region, Sprite, State, UNKNOWN, WATER_TINT};
 use crate::set::{self, Found, Paints, Set, View};
 use crate::shapes::Shapes;
 use crate::textures::{Palette, Slots};

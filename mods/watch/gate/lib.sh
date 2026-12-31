@@ -14,9 +14,9 @@ build(){
   pin_engine "$I" "$W/instance.log"
   rm -rf "$W/package"; mkdir -p "$W/package"
   (cd "$MOD" && cp -r horizon-mod.toml Cargo.toml Cargo.lock src "$W/package/") || fail "package copy"
-  # the probe is in no build but the gates'
-  grep -rl --include='*.rs' 'cfg.*watch_probe' "$W/package/src" | xargs sed -i '/cfg/s/\bwatch_probe\b/all()/g' || fail "probe cfg"
-  "$L" native-build "$(cygpath -w "$W/package")" --instance "$I" --trust-native-code > "$W/build.log" 2>&1 || fail "native build, see $W/build.log"
+  # the probe is in no build but the gates'; NO_PROBE=1 builds the package as it ships, to see the compiler's word on it (with BUILD_FLAGS=-v)
+  [ -n "${NO_PROBE:-}" ] || grep -rl --include='*.rs' 'cfg.*watch_probe' "$W/package/src" | xargs sed -i '/cfg/s/\bwatch_probe\b/all()/g' || fail "probe cfg"
+  "$L" native-build "$(cygpath -w "$W/package")" --instance "$I" --trust-native-code ${BUILD_FLAGS:-} > "$W/build.log" 2>&1 || fail "native build, see $W/build.log"
   keep_built "$I" "$W/build.log" "$W/instance.log"
   CTL=$HORIZON_LAUNCHER_HOME/versions/$BUILT/horizon-ctl.exe
   echo "engine: $BUILT"
@@ -24,13 +24,13 @@ build(){
 
 # a line for the mod
 m(){ echo "$*" >> "$GAME/watch-probe.txt"; }
-# the running game's: PLAY names the start
-said(){ grep -a "^\[watch\] $1" "$W/play${PLAY:-1}.log" 2>/dev/null; }
+# the running game's: PLAY names the start; LOG another program's
+said(){ grep -a "^\[watch\] $1" "${LOG:-$W/play${PLAY:-1}.log}" 2>/dev/null; }
 # waits for the $2nd (1) line of the mod starting with $1, at most $3 (30) seconds
 await(){
   local end=$(($(date +%s) + ${3:-30}))
   until [ "$(said "$1" | wc -l)" -ge "${2:-1}" ]; do
-    [ "$(date +%s)" -lt $end ] || fail "no '$1' line from the mod, see $W/play${PLAY:-1}.log"
+    [ "$(date +%s)" -lt $end ] || fail "no '$1' line, see ${LOG:-$W/play${PLAY:-1}.log}"
     sleep 0.3
   done
   said "$1" | tail -1
@@ -56,6 +56,7 @@ build
 rm -rf "$GAME/saves" "$GAME/watch-probe.txt" "$GAME/logs/latest.log"; mkdir -p "$GAME/saves"
 # no frame cap: 260 is Unlimited, VSync off, and no AFK throttle of a game no one touches
 printf 'soundCategory_master:0.0\npauseOnLostFocus:false\nfullscreen:false\nrenderDistance:8\nmaxFps:260\nenableVsync:false\ninactivityFpsLimit:"minimized"\n' > "$GAME/options.txt"
+[ -z "${GAME_OPTIONS:-}" ] || echo "$GAME_OPTIONS" >> "$GAME/options.txt"
 cp -r "${W1_WORLD:-$MAIN/refs/bench/world-26.3}" "$GAME/saves/$WORLD" || fail "no bench world"
 rm -f "$GAME/saves/$WORLD/session.lock"
 launch 1 854 480
