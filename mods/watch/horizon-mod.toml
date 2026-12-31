@@ -1,0 +1,28 @@
+id = "horizon_watch"
+name = "HorizonWatch"
+version = "0.1.0"
+description = "Probe of the PC side of Minecraft on a watch: camera pictures, block reads, input"
+authors = []
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.4.1"
+horizon = "e542dc227d9d5d2526c233905a85485bb4dd2d77"
+mixins = "4b21053b491513f3991272cca1898e39889de06c"
+
+# extra camera views are renderer callbacks, not Hooks methods: HEAD mixins on the two empty places
+[[native.mixin]]
+id = "views"
+target = "horizon_mod_render::render::world_views"
+kind = "HEAD"
+helper = "src/mixins/views.rs"
+bindings = [{ name = "views", ty = "&mut WorldViews<'_>", value = "&mut *views" }]
+
+[[native.mixin]]
+id = "view-drawn"
+target = "horizon_mod_render::render::world_view_drawn"
+kind = "HEAD"
+helper = "src/mixins/drawn.rs"
+bindings = [{ name = "view", ty = "&mut WorldViewDrawn<'_>", value = "&mut *view" }]
