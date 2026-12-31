@@ -26,3 +26,14 @@ target = "horizon_mod_render::render::world_view_drawn"
 kind = "HEAD"
 helper = "src/mixins/drawn.rs"
 bindings = [{ name = "view", ty = "&mut WorldViewDrawn<'_>", value = "&mut *view" }]
+
+# block_sprites gives no quads of crossed planes and turned elements; the baked models behind it have them all
+[[native.mixin]]
+id = "shapes"
+target = "horizon_client::game::native_block_sprites::Game<'_>::block_sprites"
+kind = "HEAD"
+helper = "src/mixins/shapes.rs"
+bindings = [
+    { name = "game", ty = "&Game<'_>", value = "&*self" },
+    { name = "blocks", ty = "&[horizon_world::registry::BlockStateId]", value = "blocks" },
+]
