@@ -1,5 +1,5 @@
 //! One face set from the world as it is: find, ask the game for light and colours of what was found, merge, give out texture slots.
-use crate::faces::{self, Cut, Material, Paint, Record, Seen};
+use crate::faces::{self, Cut, Limit, Material, Paint, Record, Seen};
 use crate::scene::{Pose, Region, Sprite};
 use crate::shapes::Shapes;
 use crate::textures::{Assigned, Palette, Slots, compose};
@@ -93,7 +93,7 @@ impl Times {
     }
 }
 
-pub fn finish(view: &View, found: Found, paint: &impl Paint, palette: &Palette, slots: &mut Slots, limit: usize) -> Set {
+pub fn finish(view: &View, found: Found, paint: &impl Paint, palette: &Palette, slots: &mut Slots, limit: impl Into<Limit>) -> Set {
     let start = Instant::now();
     let (seen, mut again) = (found.open.len(), 0.0);
     let closed = || {

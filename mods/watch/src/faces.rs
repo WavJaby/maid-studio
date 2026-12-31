@@ -16,6 +16,18 @@ pub const NEAR_RADIUS: f32 = 16.0;
 pub const REACH: i32 = RADIUS as i32 + 2;
 /// Records in a set at most.
 pub const LIMIT: usize = 1500;
+
+/// When a set is cut: leaves turn solid above `solid` records, the rest follows above `all`.
+#[derive(Clone, Copy, Debug)]
+pub struct Limit {
+    pub solid: usize,
+    pub all: usize,
+}
+impl From<usize> for Limit {
+    fn from(all: usize) -> Self {
+        Self { solid: all, all }
+    }
+}
 /// Longest merged side: 15 blocks, so that the texture phase stays whole in a u8.
 const LONGEST: i32 = 240;
 /// Turned views are tried 30 degrees apart; between two of them the view's upper edge reaches 0.9 degrees farther than either.
@@ -488,11 +500,12 @@ fn join(mut rects: Vec<[i32; 4]>) -> Vec<[i32; 4]> {
 
 /// The set within `limit` records: whole if it fits, else cut in the order of `Cut`.
 /// `open` are the faces seen with holes in the leaves, `closed` gives those seen with solid ones.
-pub fn within(region: &Region, open: Vec<Seen>, closed: impl FnOnce() -> Vec<Seen>, pose: &Pose, dark: u8, paint: &impl Paint, limit: usize) -> (Vec<Record>, Cut) {
+pub fn within(region: &Region, open: Vec<Seen>, closed: impl FnOnce() -> Vec<Seen>, pose: &Pose, dark: u8, paint: &impl Paint, limit: impl Into<Limit>) -> (Vec<Record>, Cut) {
+    let Limit { solid, all: limit } = limit.into();
     let zero = origin(pose);
     let mut cut = Cut { radius: RADIUS, ..Cut::default() };
     let records = merge(region, &open, zero, dark, paint);
-    if records.len() <= limit {
+    if records.len() <= solid.min(limit) {
         return (records, cut);
     }
     cut.solid_leaves = true;

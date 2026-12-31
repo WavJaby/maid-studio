@@ -3,14 +3,22 @@
 pub mod faces;
 #[path = "../../src/png.rs"]
 pub mod png;
+#[path = "../../src/qoi.rs"]
+pub mod qoi;
+#[path = "../../src/route.rs"]
+pub mod route;
 #[path = "../../src/scene.rs"]
 pub mod scene;
+#[path = "../../src/session.rs"]
+pub mod session;
 #[path = "../../src/set.rs"]
 pub mod set;
 #[path = "../../src/shapes.rs"]
 pub mod shapes;
 #[path = "../../src/textures.rs"]
 pub mod textures;
+#[path = "../../src/wire.rs"]
+pub mod wire;
 
 pub mod draw;
 

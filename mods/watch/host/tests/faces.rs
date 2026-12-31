@@ -1,5 +1,5 @@
 //! Finding and merging on small made-up places whose answer can be counted by hand.
-use watch_host::faces::{Paint, REACH, Seen, merge, origin, visible, within};
+use watch_host::faces::{Limit, Paint, REACH, Seen, merge, origin, visible, within};
 use watch_host::scene::{Pose, Quad, Region, Scene, Sprite, State};
 use watch_host::shapes::{FALLING, Model, RISING, Shapes};
 use watch_host::textures::{HOLE, Palette, compose};
@@ -214,6 +214,8 @@ fn the_limit_takes_plants_first_and_holds() {
     assert!(!cut.solid_leaves && cut.plants == 0);
     let plants = open.iter().filter(|s| s.plant).count();
     let limit = whole.len() - plants / 2;
+    let (records, cut) = within(&region, open.clone(), || open.clone(), &pose, 0, &Day, Limit { solid: whole.len() - 1, all: usize::MAX });
+    assert_eq!((records.len(), cut.solid_leaves, cut.plants, cut.records), (whole.len(), true, 0, 0), "the threshold only turns leaves solid");
     let (records, cut) = within(&region, open.clone(), || open.clone(), &pose, 0, &Day, limit);
     assert!(records.len() <= limit && cut.solid_leaves && cut.plants >= plants / 2 && cut.radius == 24.0 && cut.records == 0);
     let (records, cut) = within(&region, open.clone(), || open.clone(), &pose, 0, &Day, 1);

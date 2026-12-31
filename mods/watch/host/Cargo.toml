@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "The game-free modules of mods/watch with their tests, a software drawer and the W2a report over scene dumps"
 
+[features]
+# the watch's side of the codec
+default = ["probe"]
+probe = []
+
 [workspace]
 
 [profile.dev]
