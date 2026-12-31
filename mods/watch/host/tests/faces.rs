@@ -82,7 +82,7 @@ fn cells(region: &Region, seen: &[Seen]) -> HashSet<[i32; 3]> {
 fn a_wall_hides_what_is_behind_it() {
     // endless in reach, so no step or turn sees past it
     let (region, shapes, pose) = place(|[_, _, z]| if z == 5 || z == 9 { STONE } else { AIR });
-    let seen = visible(&region, &shapes, &pose, false, 2);
+    let seen = visible(&region, &shapes, &pose, false);
     assert!(!seen.is_empty() && seen.iter().all(|s| s.face.side == 2 && region.position(s.cell as usize)[2] == 5));
 }
 
@@ -90,34 +90,34 @@ fn a_wall_hides_what_is_behind_it() {
 fn a_step_aside_sees_past_a_pillar() {
     // 1 wide, 3 ahead; the block 6 ahead is hidden from the middle and seen from 2 to the side
     let (region, shapes, pose) = place(|p| if p[2] == 3 && p[0] == 0 || p == [0, 0, 6] { STONE } else { AIR });
-    assert!(cells(&region, &visible(&region, &shapes, &pose, false, 2)).contains(&[0, 0, 6]));
+    assert!(cells(&region, &visible(&region, &shapes, &pose, false)).contains(&[0, 0, 6]));
 }
 
 #[test]
 fn nothing_behind_the_player_beyond_the_turn() {
     let (region, shapes, pose) = place(|p| if p == [0, 0, 10] || p == [0, 0, -10] { STONE } else { AIR });
-    assert_eq!(cells(&region, &visible(&region, &shapes, &pose, false, 2)), HashSet::from([[0, 0, 10]]));
+    assert_eq!(cells(&region, &visible(&region, &shapes, &pose, false)), HashSet::from([[0, 0, 10]]));
 }
 
 #[test]
 fn a_closed_cave_is_left_out() {
     let hollow = |[x, y, z]: [i32; 3]| x.abs() <= 1 && y.abs() <= 1 && z.abs() <= 1 || (z - 8).abs() <= 1 && x.abs() <= 1 && y.abs() <= 1;
     let (region, shapes, pose) = place(|p| if hollow(p) { AIR } else { STONE });
-    let seen = visible(&region, &shapes, &pose, false, 2);
+    let seen = visible(&region, &shapes, &pose, false);
     assert!(!seen.is_empty() && cells(&region, &seen).iter().all(|p| p[2] <= 2));
 }
 
 #[test]
 fn leaves_show_what_is_behind_until_they_are_solid() {
     let (region, shapes, pose) = place(|[_, _, z]| [AIR, LEAVES, STONE][usize::from(z == 4) + 2 * usize::from(z == 6)]);
-    let behind = |solid| cells(&region, &visible(&region, &shapes, &pose, solid, 2)).iter().any(|p| p[2] == 6);
+    let behind = |solid| cells(&region, &visible(&region, &shapes, &pose, solid)).iter().any(|p| p[2] == 6);
     assert!(behind(false) && !behind(true));
 }
 
 #[test]
 fn glass_hides_no_stone_but_its_own_inner_faces() {
     let (region, shapes, pose) = place(|[x, _, z]| if (4..=5).contains(&z) && x.abs() < 3 { GLASS } else if z == 8 { STONE } else { AIR });
-    let seen = visible(&region, &shapes, &pose, false, 2);
+    let seen = visible(&region, &shapes, &pose, false);
     assert!(cells(&region, &seen).iter().any(|p| p[2] == 8));
     assert!(seen.iter().all(|s| !(s.face.side == 3 && region.position(s.cell as usize)[2] == 4)));
 }
@@ -125,7 +125,7 @@ fn glass_hides_no_stone_but_its_own_inner_faces() {
 #[test]
 fn a_floor_merges_to_strips_of_15_blocks() {
     let (region, shapes, pose) = place(|[x, y, z]| if y == -1 && (0..20).contains(&x) && (0..6).contains(&z) { STONE } else { AIR });
-    let seen: Vec<Seen> = visible(&region, &shapes, &pose, false, 2).into_iter().filter(|s| s.face.side == 1).collect();
+    let seen: Vec<Seen> = visible(&region, &shapes, &pose, false).into_iter().filter(|s| s.face.side == 1).collect();
     let records = merge(&region, &seen, origin(&pose), 0, &Day);
     let area: i32 = records.iter().map(|r| r.width * r.height).sum();
     assert_eq!(area, seen.len() as i32 * 256, "nothing lost, nothing twice");
@@ -141,7 +141,7 @@ fn slabs_plants_and_water_keep_their_shape() {
         [_, y, _] if y < -1 => STONE,
         _ => AIR,
     });
-    let seen = visible(&region, &shapes, &pose, false, 2);
+    let seen = visible(&region, &shapes, &pose, false);
     let of = |cell: [i32; 3]| seen.iter().filter(|s| region.position(s.cell as usize) == cell).map(|s| s.face).collect::<Vec<_>>();
     assert!(of([0, -1, 4]).iter().any(|f| f.side == 1 && f.depth == 8));
     let plant = of([2, -1, 4]);
@@ -153,7 +153,7 @@ fn slabs_plants_and_water_keep_their_shape() {
 #[test]
 fn a_record_is_the_twelve_bytes_of_the_format() {
     let (region, shapes, pose) = place(|p| if p == [2, -1, 4] { SLAB } else { AIR });
-    let top: Vec<Seen> = visible(&region, &shapes, &pose, false, 2).into_iter().filter(|s| s.face.side == 1).collect();
+    let top: Vec<Seen> = visible(&region, &shapes, &pose, false).into_iter().filter(|s| s.face.side == 1).collect();
     let records = merge(&region, &top, origin(&pose), 0, &Day);
     // x 2 blocks, y (game z) 4 blocks, z (up) half a block below 0; up, full light; 16 x 16; slot 7; no texel offset
     assert_eq!(records[0].bytes(7), [32, 0, 64, 0, 0xf8, 0xff, 5, 16, 16, 7, 0, 0]);
@@ -163,7 +163,7 @@ fn a_record_is_the_twelve_bytes_of_the_format() {
 fn a_plant_in_block_0_has_its_corners_at_the_low_x_end() {
     let (region, shapes, _) = place(|p| if p == [0, 0, 0] { PLANT } else { AIR });
     let pose = Pose { eye: [0.5, 0.5, -3.5], yaw: 0.0, pitch: 0.0 };
-    let mut records = merge(&region, &visible(&region, &shapes, &pose, false, 2), [0; 3], 0, &Day);
+    let mut records = merge(&region, &visible(&region, &shapes, &pose, false), [0; 3], 0, &Day);
     records.sort_by_key(|r| r.direction);
     let got: Vec<_> = records.iter().map(|r| (r.direction, r.at, r.width, r.height)).collect();
     assert_eq!(got, [(6, [0, 0, 0], 16, 16), (7, [0, 16, 0], 16, 16)]);
@@ -185,9 +185,9 @@ fn index_0_is_a_hole_and_only_where_the_bit_says_so() {
 #[test]
 fn an_eye_under_water_sees_the_ground_and_no_water() {
     let (region, shapes, mut pose) = place(|[_, y, _]| if y < -2 { STONE } else if y < 2 { WATER } else { AIR });
-    let water = |pose: &Pose| visible(&region, &shapes, pose, false, 2).iter().filter(|s| region.cells[s.cell as usize] == WATER).count();
+    let water = |pose: &Pose| visible(&region, &shapes, pose, false).iter().filter(|s| region.cells[s.cell as usize] == WATER).count();
     assert_eq!(water(&pose), 0);
-    assert!(visible(&region, &shapes, &pose, false, 2).iter().any(|s| region.cells[s.cell as usize] == STONE));
+    assert!(visible(&region, &shapes, &pose, false).iter().any(|s| region.cells[s.cell as usize] == STONE));
     pose.eye[1] = 4.5;
     assert!(water(&pose) > 0);
 }
@@ -199,7 +199,7 @@ fn a_chest_is_a_plain_box() {
         [_, y, _] if y < -1 => STONE,
         _ => AIR,
     });
-    let seen = visible(&region, &shapes, &pose, false, 2);
+    let seen = visible(&region, &shapes, &pose, false);
     let top = |cell: [i32; 3]| seen.iter().find(|s| region.position(s.cell as usize) == cell && s.face.side == 1).map(|s| (s.face.rect, s.face.depth));
     assert_eq!(top([0, -1, 4]), Some(([1, 1, 15, 15], 14)));
     let side = shapes.models[CHEST as usize].faces[0];
@@ -209,7 +209,7 @@ fn a_chest_is_a_plain_box() {
 #[test]
 fn the_limit_takes_plants_first_and_holds() {
     let (region, shapes, pose) = place(|[x, y, z]| if y == -1 && (x + z) % 2 == 0 { PLANT } else if y == -2 { STONE } else { AIR });
-    let open = visible(&region, &shapes, &pose, false, 2);
+    let open = visible(&region, &shapes, &pose, false);
     let (whole, cut) = within(&region, open.clone(), || open.clone(), &pose, 0, &Day, usize::MAX);
     assert!(!cut.solid_leaves && cut.plants == 0);
     let plants = open.iter().filter(|s| s.plant).count();

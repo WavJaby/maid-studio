@@ -97,7 +97,7 @@ fn report(path: &str, place: &Place, first: &Palette, drop: usize) {
     }
     let sent: Vec<Flat> = keep(&set.records).iter().map(|r| Flat::read(&r.bytes(set.textures.slots[&r.material]))).collect();
     let solid = {
-        let seen = faces::visible(&view.region, &view.shapes, &view.pose, true, set::SPACING);
+        let seen = faces::visible(&view.region, &view.shapes, &view.pose, true);
         faces::merge(&view.region, &seen, set.origin, view.dark, &place.scene)
     };
     let (open, closed) = (place.whole(false), place.whole(true));

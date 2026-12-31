@@ -62,6 +62,9 @@ sets=$(said "LIVE" | field sets | awk '$1 > 0' | wc -l)
 whole=$(said "LIVE" | awk '!/ sets=0 /' | field whole_ms | cut -d/ -f2 | sort -g | tail -1)
 near=$(awk '{print $4}' "$W/moved.txt" | sort -g | head -1)
 verdict "$(awk -v n="$near" -v f=$FAR 'BEGIN{print (n >= f)}')" "the shortest walk covers $near blocks"
+over=$(said "LIVE" | awk '!/ sets=0 /' | sed 's/.* records=[^/]*\/[^/]*\/\([0-9]*\).* short=\([0-9]*\).*/\1 \2/' | sort -g | tail -1)
+short=$(said "LIVE" | awk '!/ sets=0 /' | field short | sort -g | tail -1)
+verdict "$(awk -v r="${over%% *}" -v s="${short:-1}" 'BEGIN{print (r > 0 && r <= 1500 && s == 0)}')" "while walking: at most ${over%% *} faces in a set, $short textures without a slot"
 verdict "$(awk -v s="$sets" -v w="${whole:-9999}" -v t=$WHOLE 'BEGIN{print (s == 3 && w <= t)}')" "sets while walking: whole new set 95 % within $whole ms, worst of 3 runs; frame ms median/p95/max without $(rows off)| with $(rows on)"
 quit
 rm -rf "$GAME/saves/$WORLD"

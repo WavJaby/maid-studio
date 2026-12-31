@@ -343,7 +343,7 @@ impl Count {
         let parts = [of(|s| s.times.find), of(|s| s.times.again), of(|s| s.times.merge), of(|s| s.times.textures), of(|s| s.times.total())];
         let counts = [of(|s| s.seen as f64), of(|s| s.records.len() as f64), of(|s| s.holed() as f64), of(|s| s.textures.slots.len() as f64), of(|s| s.textures.new.len() as f64), of(|s| s.cut.records as f64)];
         say!(
-            "LIVE seconds={seconds:.1} sets={} whole_ms={} find_ms={} again_ms={} merge_ms={} textures_ms={} thread_ms={} seen={} records={} holed={} slots={} new_textures={} cut_records={} read_ms={} reads={} cells_read={} answer_ms={}",
+            "LIVE seconds={seconds:.1} sets={} whole_ms={} find_ms={} again_ms={} merge_ms={} textures_ms={} thread_ms={} seen={} records={} holed={} slots={} new_textures={} cut_records={} short={} solid_sets={} read_ms={} reads={} cells_read={} answer_ms={}",
             self.sets.len(),
             spread(&mut self.whole),
             parts[0],
@@ -357,6 +357,8 @@ impl Count {
             counts[3],
             counts[4],
             counts[5],
+            self.sets.iter().map(|s| s.textures.short).sum::<usize>(),
+            self.sets.iter().filter(|s| s.cut.solid_leaves).count(),
             spread(&mut self.reads),
             self.reads.len(),
             self.cells,

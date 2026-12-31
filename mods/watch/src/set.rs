@@ -25,12 +25,9 @@ pub struct Found {
 
 pub fn find(view: &View) -> Found {
     let start = Instant::now();
-    let open = faces::visible(&view.region, &view.shapes, &view.pose, false, SPACING);
+    let open = faces::visible(&view.region, &view.shapes, &view.pose, false);
     Found { open, ms: ms(start) }
 }
-
-/// Distance between the eyes tried, blocks.
-pub const SPACING: i32 = 2;
 
 fn ms(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
@@ -101,7 +98,7 @@ pub fn finish(view: &View, found: Found, paint: &impl Paint, palette: &Palette, 
     let (seen, mut again) = (found.open.len(), 0.0);
     let closed = || {
         let start = Instant::now();
-        let seen = faces::visible(&view.region, &view.shapes, &view.pose, true, SPACING);
+        let seen = faces::visible(&view.region, &view.shapes, &view.pose, true);
         again = ms(start);
         seen
     };

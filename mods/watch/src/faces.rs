@@ -22,6 +22,8 @@ const LONGEST: i32 = 240;
 const SLACK: f32 = 1.5;
 /// Closer than this (blocks) a face can cross the view with all its sample points outside.
 const CLOSE: f32 = 3.0;
+/// Threads that share the looks of one set.
+const THREADS: usize = 3;
 /// Points tried on a face.
 const POINTS: usize = 9;
 
@@ -225,9 +227,8 @@ impl<'a> Space<'a> {
         }
     }
 
-    /// The eyes tried: the player's own first, then those of a 5 x 5 x 5 lattice's outer corners, edges and sides (`spacing` 2) or all of it
-    /// (1) that a step can reach, so none behind a wall.
-    fn eyes(&self, spacing: i32) -> Vec<V3> {
+    /// The eyes tried: the player's own first, then those of a 5 x 5 x 5 lattice that a step can reach, so none behind a wall.
+    fn eyes(&self) -> Vec<V3> {
         let reach = STEP as i32;
         let edge = 2 * reach + 1;
         let at = |o: [i32; 3]| ((o[0] + reach) * edge * edge + (o[1] + reach) * edge + o[2] + reach) as usize;
@@ -254,7 +255,6 @@ impl<'a> Space<'a> {
                 }
             }
         }
-        queue.retain(|o| o.iter().all(|v| v % spacing == 0));
         // far ones first after the centre: they see round the most corners
         queue[1..].sort_by_key(|o| -(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]));
         queue.into_iter().map(point).collect()
@@ -283,7 +283,7 @@ fn samples(cell: V3, face: &Face) -> [V3; POINTS] {
 
 /// Eyes a step can reach, a block apart, for checking a set from where it must still be whole.
 pub fn reachable(region: &Region, shapes: &Shapes, pose: &Pose) -> Vec<[f64; 3]> {
-    let eyes = Space::new(region, shapes, pose.eye, false).eyes(1);
+    let eyes = Space::new(region, shapes, pose.eye, false).eyes();
     eyes.into_iter().map(|e| std::array::from_fn(|i| f64::from(e[i]) + f64::from(region.min[i]))).collect()
 }
 
@@ -314,10 +314,10 @@ fn collect(space: &Space, p: [i32; 3], out: &mut Vec<Seen>) {
 }
 
 /// The faces of `candidates` seen from any eye within `STEP` blocks in any view turned by up to `TURN` degrees.
-pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool, spacing: i32) -> Vec<Seen> {
+pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool) -> Vec<Seen> {
     let space = Space::new(region, shapes, pose.eye, solid_leaves);
     let candidates = connected(&space);
-    let eyes = space.eyes(spacing);
+    let eyes = space.eyes();
     let turns = [0.0, -TURN, TURN];
     let looks: Vec<[V3; 3]> = turns.iter().flat_map(|p| turns.map(|y| basis(pose.yaw + y, (pose.pitch + p).clamp(-90.0, 90.0)))).collect();
     let tan = (HALF_VIEW + SLACK).to_radians().tan();
@@ -327,7 +327,6 @@ pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool
             depth > 0.0 && dot(d, *r).abs() <= depth && dot(d, *u).abs() <= depth
         })
     };
-    let mut last = 0;
     let sees = |eye: V3, face: &Face, points: &[V3; POINTS]| {
         let n = normal(face.side).map(|v| v as f32);
         if face.side < RISING && dot(sub(eye, points[0]), n) <= 0.0 {
@@ -338,9 +337,9 @@ pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool
             (dot(d, d) < CLOSE * CLOSE || in_view(d)) && space.clear(p, eye)
         })
     };
-    candidates
-        .into_iter()
-        .filter(|s| {
+    let part = |part: &[Seen]| {
+        let mut last = 0;
+        let seen = part.iter().filter(|s| {
             let p = region.position(s.cell as usize);
             let points = samples(std::array::from_fn(|i| (p[i] - region.min[i]) as f32), &s.face);
             // the eye that saw the face before this one most likely sees this one too
@@ -350,8 +349,14 @@ pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool
             let found = (0..eyes.len()).find(|&i| i != last && sees(eyes[i], &s.face, &points));
             last = found.unwrap_or(last);
             found.is_some()
-        })
-        .collect()
+        });
+        seen.copied().collect::<Vec<_>>()
+    };
+    let size = candidates.len().div_ceil(THREADS).max(1);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = candidates.chunks(size).map(|c| scope.spawn(|| part(c))).collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap_or_default()).collect()
+    })
 }
 
 /// The open faces that border space joined to the eye's: closed caves drop out before any look is tried.
@@ -408,7 +413,7 @@ fn level(face: &Face, light: f32) -> u8 {
 
 /// A colour close to `rgb` shared by a biome border's many shades, so that they do not take a texture each.
 fn coarse(rgb: u32) -> u32 {
-    const STEP: u32 = 8;
+    const STEP: u32 = 16;
     let part = |s: u32| ((rgb >> s & 255) / STEP * STEP + STEP / 2) << s;
     part(16) | part(8) | part(0)
 }
