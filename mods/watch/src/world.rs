@@ -279,6 +279,7 @@ impl World {
         }
     }
 
+    #[cfg(watch_probe)]
     fn scene(&self, host: &dyn ClientHost, pose: Pose) -> Scene {
         let region = (*self.region).clone();
         let mut tints = HashMap::new();
@@ -320,10 +321,11 @@ fn current<'a>(host: &dyn ClientHost, slot: &'a mut Option<World>, center: [i32;
     slot.as_mut()
 }
 
+#[cfg(watch_probe)]
 /// Writes the place around the player as a scene for the host tests.
 pub fn dump(host: &dyn ClientHost, path: &str) {
     let Some(pose) = pose(host) else { return say!("dump: no player") };
-    let center = faces::origin(&pose);
+    let center = pose.eye.map(|v| v.floor() as i32);
     let mut slot = world();
     let Some(w) = current(host, &mut slot, center) else { return say!("dump: no world") };
     w.follow(host, center);
@@ -332,6 +334,7 @@ pub fn dump(host: &dyn ClientHost, path: &str) {
     say!("DUMP {path} {written:?} states={} sprites={} tints={}", scene.states.len(), scene.sprites.len(), scene.tints.len());
 }
 
+#[cfg(watch_probe)]
 pub fn live(on: bool) {
     LIVE.store(on, Relaxed);
     let mut slot = world();
@@ -344,6 +347,7 @@ pub fn live(on: bool) {
     }
 }
 
+#[cfg(watch_probe)]
 impl Count {
     fn say(mut self) {
         fn spread(v: &mut [f64]) -> String {
@@ -430,7 +434,7 @@ pub fn frame(host: &dyn ClientHost) {
         return;
     }
     let Some(pose) = pose(host) else { return };
-    let center = faces::origin(&pose);
+    let center = pose.eye.map(|v| v.floor() as i32);
     let mut slot = world();
     let Some(w) = current(host, &mut slot, center) else { return };
     w.count.since.get_or_insert_with(Instant::now);

@@ -6,7 +6,7 @@ use mod_api::{BlockHit, BlockPos, BlockFace, ClientHost, ClipBlock, ClipFluid, C
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Aim {
     /// A point of the watch's picture, 0 to 1 from its top left.
-    #[cfg_attr(not(feature = "probe"), expect(dead_code))]
+    #[cfg_attr(not(watch_probe), expect(dead_code))]
     Point([f32; 2]),
     /// A direction, whatever the view does meanwhile.
     Look([f32; 2]),
@@ -80,6 +80,7 @@ pub fn pick(host: &dyn ClientHost, aim: Aim) -> Option<CrosshairTarget> {
 }
 
 /// `block x y z`, `entity id` or `nothing`.
+#[cfg(watch_probe)]
 pub fn name(target: Option<&CrosshairTarget>) -> String {
     match target {
         Some(CrosshairTarget::Block { pos, .. }) => format!("block {} {} {}", pos.x, pos.y, pos.z),

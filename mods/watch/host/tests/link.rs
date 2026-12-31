@@ -479,3 +479,21 @@ fn a_key_travels_only_encrypted() {
     assert!(Access::parse("url=ws://example.invalid\nkey=x").is_err());
     assert!(Access::parse("url=wss://example.invalid\nkey=").is_err());
 }
+
+#[test]
+fn no_set_the_watch_would_drop_leaves_the_encoder() {
+    let good = set(0, 1).records[0];
+    let bad = [Record { width: 0, ..good }, Record { height: 0, ..good }, Record { width: 256, ..good }, Record { at: [32_760, 0, 0], ..good }, Record { at: [0, -40_000, 0], ..good }];
+    let m = wire::faces(1, [0; 3], bad.into_iter().chain(vec![good; 1600]).map(|r| (r, 9)));
+    let count = usize::from(u16::from_le_bytes([m[49], m[50]]));
+    assert_eq!((count, m.len()), (1500, 51 + 1500 * 12));
+    assert!(m[51..].chunks_exact(12).all(|r| r == &good.bytes(9)[..]));
+}
+
+#[test]
+fn a_standing_players_set_counts_from_the_feet() {
+    for feet in [-61.0_f64, 0.0, 64.0, 72.5] {
+        let pose = watch_host::scene::Pose { eye: [-0.5, feet + f64::from(1.62_f32), 3.5], yaw: 0.0, pitch: 0.0 };
+        assert_eq!(watch_host::faces::origin(&pose), [-1, feet.floor() as i32, 3]);
+    }
+}

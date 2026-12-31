@@ -436,9 +436,11 @@ pub trait Paint {
     fn tint(&self, cell: u32, index: i32) -> u32;
 }
 
-/// The block all of a set's coordinates count from.
+/// The block all of a set's coordinates count from: the one a standing player's feet are in, since the watch stands its eye 1.62 above it until the first `pose`.
+/// 0.01 short of the eye's height: `feet + 1.62 - 1.62` may round to just below the floor.
 pub fn origin(pose: &Pose) -> [i32; 3] {
-    pose.eye.map(|v| v.floor() as i32)
+    let [x, y, z] = pose.eye;
+    [x, y - 1.61, z].map(|v| v.floor() as i32)
 }
 
 /// Joins faces of one plane, texture, light and kind into records, `origin` being their zero.

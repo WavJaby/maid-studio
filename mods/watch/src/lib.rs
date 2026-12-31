@@ -7,15 +7,15 @@ macro_rules! say {
 }
 
 mod aim;
-#[cfg(feature = "probe")]
+#[cfg(watch_probe)]
 mod blocks;
 mod camera;
 pub mod faces;
 mod input;
 mod link;
-#[cfg(feature = "probe")]
+#[cfg(watch_probe)]
 mod png;
-#[cfg(feature = "probe")]
+#[cfg(watch_probe)]
 mod probe;
 mod qoi;
 mod route;
@@ -23,9 +23,9 @@ pub mod scene;
 mod session;
 pub mod set;
 pub mod shapes;
-#[cfg(feature = "probe")]
+#[cfg(watch_probe)]
 mod standin;
-#[cfg(feature = "probe")]
+#[cfg(watch_probe)]
 mod stats;
 pub mod textures;
 mod wire;
@@ -49,7 +49,7 @@ impl Hooks for HorizonWatch {
             Ok(InstanceDirectory::Windows(units)) => {
                 use std::os::windows::ffi::OsStringExt;
                 let game = PathBuf::from(std::ffi::OsString::from_wide(units));
-                #[cfg(feature = "probe")]
+                #[cfg(watch_probe)]
                 let _ = probe::CONTROL.set(game.join("watch-probe.txt"));
                 link::folder(game);
             }
@@ -67,7 +67,7 @@ impl Hooks for HorizonWatch {
     }
 
     fn render_frame_pre(&self, host: &mut dyn ClientHost, _: &mut RenderFramePreEvent) {
-        #[cfg(feature = "probe")]
+        #[cfg(watch_probe)]
         probe::watchdog(host);
         let pose = host.local_player().and_then(|player| {
             let eye = player.entity().eye_position(host)?;
@@ -80,7 +80,7 @@ impl Hooks for HorizonWatch {
 
     fn render_frame_post(&self, _: &mut dyn ClientHost, _: &mut RenderFramePostEvent) {
         camera::frame_done();
-        #[cfg(feature = "probe")]
+        #[cfg(watch_probe)]
         stats::frame();
     }
 
@@ -97,7 +97,7 @@ impl Hooks for HorizonWatch {
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
-        #[cfg(feature = "probe")]
+        #[cfg(watch_probe)]
         probe::tick(host);
         link::after(host);
     }
@@ -119,7 +119,7 @@ impl Hooks for HorizonWatch {
     fn client_crosshair(&self, host: &mut dyn ClientHost, event: &mut ClientCrosshairEvent<'_>) {
         let Some(point) = input::aim() else { return };
         *event.target = aim::pick(host, point);
-        #[cfg(feature = "probe")]
+        #[cfg(watch_probe)]
         probe::picked(event.target.as_ref());
     }
 
@@ -133,23 +133,23 @@ impl Hooks for HorizonWatch {
     }
 
     fn client_block_changed(&self, _: &dyn ClientHost, event: &mut ClientBlockChangedEvent<'_>) {
-        #[cfg(feature = "probe")]
+        #[cfg(watch_probe)]
         blocks::changed([event.pos.x, event.pos.y, event.pos.z], event.predicted);
         world::changed([event.pos.x, event.pos.y, event.pos.z]);
     }
 
     fn client_chunk_load(&self, _: &mut dyn ClientHost, event: &mut ClientChunkLoadEvent<'_>) {
-        #[cfg(feature = "probe")]
+        #[cfg(watch_probe)]
         blocks::client_load(event.chunk);
         world::loaded(event.chunk);
     }
 
-    #[cfg(feature = "probe")]
+    #[cfg(watch_probe)]
     fn client_chunk_unload(&self, _: &mut dyn ClientHost, _: &mut ClientChunkUnloadEvent<'_>) {
         blocks::client_unload();
     }
 
-    #[cfg(feature = "probe")]
+    #[cfg(watch_probe)]
     fn chunk_load(&self, _: &mut dyn ServerHost, _: &mut ChunkLoadEvent<'_>) {
         blocks::server_load();
     }

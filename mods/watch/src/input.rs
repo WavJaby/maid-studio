@@ -99,7 +99,7 @@ pub fn release(host: &mut dyn ClientHost) {
 }
 
 /// How much is held just now: movement and buttons.
-#[cfg(feature = "probe")]
+#[cfg(watch_probe)]
 pub fn held() -> usize {
     let i = input();
     let m = i.movement.unwrap_or_default();

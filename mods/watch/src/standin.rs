@@ -1,6 +1,7 @@
 //! The gate's stand-in for the backend and the watch behind it, in this process at the place of the socket: nothing leaves the PC.
 //! It checks the sign-in, answers like the watch, and records every message both ways.
-//! Record: direction u8 (0 to the watch, 1 from it), form u8 (0 text, 1 binary), u16 0, time in ms u32, length u32, then the bytes.
+//! Recording: `VXR1`, then records, little endian: time in ms u32, kind u8 (`Kind`), length u32, then the bytes. Binary records are whole wire messages.
+//! While `game` is off the watch sends nothing.
 use crate::route::{Event, Sent, Socket};
 use crate::wire::{self, Input, Look, Phase, watch};
 use std::fs::File;
@@ -13,6 +14,13 @@ pub static STANDIN: Mutex<Option<Standin>> = Mutex::new(None);
 /// What the gate's access file holds.
 const URL: &str = "wss://watch.invalid/game";
 const AUTH: &str = r#"{"type":"auth","key":"gate"}"#;
+#[derive(Clone, Copy)]
+enum Kind {
+    ToWatch = 0,
+    FromWatch = 1,
+    TextToWatch = 2,
+}
+
 /// Client ticks from a message to the watch's answer, there and back.
 const LAG: u32 = 4;
 
@@ -24,7 +32,6 @@ pub struct Standin {
     /// Close code to answer the next sign-in with.
     refuse: Option<u16>,
     signed: bool,
-    screen: bool,
     silent: bool,
     tick: u32,
     input: Input,
@@ -45,14 +52,15 @@ pub struct Standin {
 impl Standin {
     pub fn new(path: &str, refuse: Option<u16>) -> std::io::Result<Self> {
         let now = Instant::now();
+        let mut record = BufWriter::new(File::create(path)?);
+        record.write_all(b"VXR1")?;
         Ok(Self {
             begin: now,
-            record: BufWriter::new(File::create(path)?),
+            record,
             ticket: 0,
             events: Vec::new(),
             refuse,
             signed: false,
-            screen: true,
             silent: false,
             tick: 0,
             input: Input::default(),
@@ -69,18 +77,28 @@ impl Standin {
         })
     }
 
-    fn note(&mut self, from_watch: bool, binary: bool, data: &[u8]) {
+    fn note(&mut self, kind: Kind, data: &[u8]) {
         let ms = self.begin.elapsed().as_millis() as u32;
-        let head = [&[u8::from(from_watch), u8::from(binary), 0, 0][..], &ms.to_le_bytes(), &(data.len() as u32).to_le_bytes()].concat();
+        let head = [&ms.to_le_bytes()[..], &[kind as u8], &(data.len() as u32).to_le_bytes()].concat();
         let _ = self.record.write_all(&head).and_then(|()| self.record.write_all(data));
     }
+    /// A message of the watch.
     fn answer(&mut self, message: Vec<u8>) {
-        self.note(true, true, &message);
+        if !self.signed {
+            return;
+        }
+        self.note(Kind::FromWatch, &message);
         self.events.push((self.ticket, Event::Binary(message)));
     }
+    /// A text of the backend to the mod.
     fn tell(&mut self, text: &str) {
-        self.note(true, false, text.as_bytes());
         self.events.push((self.ticket, Event::Text(text.into())));
+    }
+    /// The backend's word to the watch: on while the mod is signed in.
+    fn game(&mut self, on: bool) {
+        if std::mem::replace(&mut self.signed, on) != on {
+            self.note(Kind::TextToWatch, format!(r#"{{"type":"game","on":{on}}}"#).as_bytes());
+        }
     }
     fn hello(&mut self) {
         self.answer(watch::hello());
@@ -112,7 +130,10 @@ impl Standin {
                     self.hello();
                 }
             }
-            "close" => self.events.push((self.ticket, Event::Closed(rest.parse().ok()))),
+            "close" => {
+                self.game(false);
+                self.events.push((self.ticket, Event::Closed(rest.parse().ok())));
+            }
             "report" => {
                 let seconds = self.since.elapsed().as_secs_f64();
                 let of = |kind: u8| (self.count[usize::from(kind)].0 as f64 / seconds).round();
@@ -188,31 +209,29 @@ impl Socket for Standin {
         Some(self.ticket)
     }
     fn text(&mut self, _: u64, text: &str) -> Sent {
-        self.note(false, false, br#"{"type":"auth","key":"..."}"#);
-        self.signed = text == AUTH && self.refuse.is_none();
-        say!("STANDIN sign-in ok={}", self.signed);
-        if !self.signed {
+        let ok = text == AUTH && self.refuse.is_none();
+        say!("STANDIN sign-in ok={ok}");
+        if !ok {
             self.events.push((self.ticket, Event::Closed(Some(self.refuse.unwrap_or(4003)))));
             return Sent::Yes;
         }
         self.tell(r#"{"type":"device","connected":true}"#);
-        if self.screen {
-            self.hello();
-        }
+        self.game(true);
+        self.hello();
         Sent::Yes
     }
     fn binary(&mut self, _: u64, data: &[u8]) -> Sent {
         if !self.signed {
             say!("STANDIN binary before the sign-in");
         }
-        self.note(false, true, data);
+        self.note(Kind::ToWatch, data);
         self.got(data);
         Sent::Yes
     }
     fn close(&mut self, ticket: u64) {
         say!("STANDIN closed {ticket}");
+        self.game(false);
         let _ = self.record.flush();
-        self.signed = false;
     }
     /// Once a client tick: also the watch's own clock.
     fn events(&mut self) -> Vec<(u64, Event)> {

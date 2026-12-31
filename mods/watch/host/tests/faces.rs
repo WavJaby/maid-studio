@@ -1,5 +1,5 @@
 //! Finding and merging on small made-up places whose answer can be counted by hand.
-use watch_host::faces::{Limit, Paint, REACH, Seen, merge, origin, visible, within};
+use watch_host::faces::{Limit, Paint, REACH, Seen, merge, visible, within};
 use watch_host::scene::{Pose, Quad, Region, Scene, Sprite, State};
 use watch_host::shapes::{FALLING, Model, RISING, Shapes};
 use watch_host::textures::{HOLE, Palette, compose};
@@ -126,7 +126,7 @@ fn glass_hides_no_stone_but_its_own_inner_faces() {
 fn a_floor_merges_to_strips_of_15_blocks() {
     let (region, shapes, pose) = place(|[x, y, z]| if y == -1 && (0..20).contains(&x) && (0..6).contains(&z) { STONE } else { AIR });
     let seen: Vec<Seen> = visible(&region, &shapes, &pose, false).into_iter().filter(|s| s.face.side == 1).collect();
-    let records = merge(&region, &seen, origin(&pose), 0, &Day);
+    let records = merge(&region, &seen, [0; 3], 0, &Day);
     let area: i32 = records.iter().map(|r| r.width * r.height).sum();
     assert_eq!(area, seen.len() as i32 * 256, "nothing lost, nothing twice");
     assert!(records.len() < seen.len() / 4 && records.iter().all(|r| r.width <= 240 && r.height <= 240 && r.at[2] == 0 && r.direction == 5));
@@ -154,7 +154,7 @@ fn slabs_plants_and_water_keep_their_shape() {
 fn a_record_is_the_twelve_bytes_of_the_format() {
     let (region, shapes, pose) = place(|p| if p == [2, -1, 4] { SLAB } else { AIR });
     let top: Vec<Seen> = visible(&region, &shapes, &pose, false).into_iter().filter(|s| s.face.side == 1).collect();
-    let records = merge(&region, &top, origin(&pose), 0, &Day);
+    let records = merge(&region, &top, [0; 3], 0, &Day);
     // x 2 blocks, y (game z) 4 blocks, z (up) half a block below 0; up, full light; 16 x 16; slot 7; no texel offset
     assert_eq!(records[0].bytes(7), [32, 0, 64, 0, 0xf8, 0xff, 5, 16, 16, 7, 0, 0]);
 }

@@ -115,7 +115,7 @@ pub fn event(ticket: u64, event: &WebSocketEvent) {
 
 /// The game's socket, or the gate's stand-in.
 fn on_socket<R>(host: &mut dyn ClientHost, f: impl FnOnce(&mut dyn Socket) -> R) -> R {
-    #[cfg(feature = "probe")]
+    #[cfg(watch_probe)]
     if let Some(other) = lock(&crate::standin::STANDIN).as_mut() {
         return f(other);
     }

@@ -1,4 +1,4 @@
-//! The gates' hands inside the game (feature `probe`, never in a build for play): lines appended to `<game>/watch-probe.txt`, answers as `say!`.
+//! The gates' hands inside the game (cfg `watch_probe`, never in a build for play): lines appended to `<game>/watch-probe.txt`, answers as `say!`.
 use crate::aim::{self, Aim};
 use crate::input::{self, Move};
 use crate::{blocks, camera, link, standin, stats, world};

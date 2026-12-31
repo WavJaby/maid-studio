@@ -77,8 +77,16 @@ pub fn textures(slots: &[(u8, Slot)]) -> Vec<u8> {
     w.done()
 }
 
-/// `origin` on the game's axes.
-pub fn faces(id: u32, origin: [i32; 3], records: impl ExactSizeIterator<Item = (Record, u8)>) -> Vec<u8> {
+/// The watch drops a whole set, without a `shown`, over any of these, and with one set in flight none would follow.
+fn drawable(r: &Record) -> bool {
+    let size = 1..=i32::from(u8::MAX);
+    let reach = r.width.max(r.height);
+    size.contains(&r.width) && size.contains(&r.height) && r.at.iter().all(|&v| v >= i32::from(i16::MIN) && v <= i32::from(i16::MAX) - reach)
+}
+
+/// `origin` on the game's axes. Records the watch cannot take are left out.
+pub fn faces(id: u32, origin: [i32; 3], records: impl Iterator<Item = (Record, u8)>) -> Vec<u8> {
+    let records: Vec<(Record, u8)> = records.filter(|(r, _)| drawable(r)).take(crate::faces::LIMIT).collect();
     let mut w = Writer::new(FACES, 18 + records.len() * 12);
     w.put(id.to_le_bytes());
     for i in [0, 2, 1] {
@@ -202,7 +210,7 @@ pub fn decode(message: &[u8]) -> Option<FromWatch> {
 }
 
 /// The watch's side of the codec, for the stand-in and the tests.
-#[cfg(feature = "probe")]
+#[cfg(watch_probe)]
 pub mod watch {
     use super::*;
 
