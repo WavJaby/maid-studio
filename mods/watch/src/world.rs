@@ -28,7 +28,7 @@ pub fn quads(quads: Vec<(Quad, SpriteRef)>) {
 
 enum Work {
     Find(View),
-    Finish(Box<View>, Found, Paints, Arc<Palette>),
+    Finish(Box<View>, Found, Paints),
 }
 enum Answer {
     Found(Box<View>, Found),
@@ -49,7 +49,6 @@ struct World {
     layers: HashMap<(u32, u32), u32>,
     fluids: [u32; 2],
     water: Option<BlockState>,
-    palette: Option<Arc<Palette>>,
     changed: HashSet<[i32; 3]>,
     columns: HashSet<[i32; 2]>,
     /// Running sets: the thread's ends, whether it is at work, when the last set began and from where.
@@ -117,7 +116,6 @@ impl World {
             layers: HashMap::new(),
             fluids: [0; 2],
             water: host.block_state_id("minecraft:water"),
-            palette: None,
             changed: HashSet::new(),
             columns: HashSet::new(),
             thread: None,
@@ -365,15 +363,29 @@ impl Count {
     }
 }
 
+/// A few of a border's many shades stand for all.
+fn some(tints: impl Iterator<Item = u32>) -> Vec<u32> {
+    let mut all: Vec<u32> = tints.collect();
+    all.sort_unstable();
+    all.dedup();
+    let every = all.len().div_ceil(8).max(1);
+    all.into_iter().step_by(every).collect()
+}
+
 fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
     let mut slots = Slots::default();
+    // the session's, from the first set's surroundings; a new world starts a new thread
+    let mut palette: Option<Palette> = None;
     while let Ok(job) = work.recv() {
         let answer = match job {
             Work::Find(view) => {
                 let found = set::find(&view);
                 Answer::Found(Box::new(view), found)
             }
-            Work::Finish(view, found, paints, palette) => Answer::Done(set::finish(&view, found, &paints, &palette, &mut slots, faces::LIMIT)),
+            Work::Finish(view, found, paints) => {
+                let palette = palette.get_or_insert_with(|| set::palette(&view.shapes, &view.sprites, &some(paints.tints.values().copied())));
+                Answer::Done(set::finish(&view, found, &paints, palette, &mut slots, faces::LIMIT))
+            }
         };
         if answers.send(answer).is_err() {
             return;
@@ -401,17 +413,9 @@ pub fn frame(host: &dyn ClientHost) {
         Ok(Answer::Found(view, found)) => {
             let start = Instant::now();
             let paints = w.paints(host, &view.region, &found);
-            let palette = Arc::clone(w.palette.get_or_insert_with(|| {
-                let mut colours: Vec<u32> = paints.tints.values().copied().collect();
-                colours.sort_unstable();
-                colours.dedup();
-                // a few of a border's many shades stand for all
-                let every = colours.len().div_ceil(8).max(1);
-                Arc::new(set::palette(&w.shapes, &w.sprites, &colours.into_iter().step_by(every).collect::<Vec<_>>()))
-            }));
             w.count.answers.push(ms(start));
             if let Some((jobs, _)) = &w.thread {
-                let _ = jobs.send(Work::Finish(view, found, paints, palette));
+                let _ = jobs.send(Work::Finish(view, found, paints));
             }
         }
         Ok(Answer::Done(set)) => {

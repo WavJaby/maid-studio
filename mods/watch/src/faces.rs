@@ -22,6 +22,8 @@ const LONGEST: i32 = 240;
 const SLACK: f32 = 1.5;
 /// Closer than this (blocks) a face can cross the view with all its sample points outside.
 const CLOSE: f32 = 3.0;
+/// Points tried on a face.
+const POINTS: usize = 9;
 
 /// Brightness of the 8 light palettes: the four side shades at full light, then darker by about 1/1.5 each.
 pub const LEVELS: [f32; 8] = [1.0, 0.8, 0.6, 0.5, 0.36, 0.25, 0.16, 0.08];
@@ -259,14 +261,15 @@ impl<'a> Space<'a> {
     }
 }
 
-/// Points of a face a look is tried to: its middle and its corners, half a texel inside and just off the surface.
-fn samples(cell: V3, face: &Face) -> [V3; 5] {
+/// Points of a face a look is tried to: its middle, its corners half a texel inside, and between them; all just off the surface.
+fn samples(cell: V3, face: &Face) -> [V3; POINTS] {
     let unit = 1.0 / CELL as f32;
     let [a, b] = plane_axes(face.side);
     let [a0, b0, a1, b1] = face.rect.map(|v| v as f32 * unit);
     let n = normal(face.side);
     let (ia, ib) = ((a1 - a0).min(unit) * 0.5, (b1 - b0).min(unit) * 0.5);
-    [[(a0 + a1) / 2.0, (b0 + b1) / 2.0], [a0 + ia, b0 + ib], [a1 - ia, b1 - ib], [a0 + ia, b1 - ib], [a1 - ia, b0 + ib]].map(|[pa, pb]| {
+    let ([al, ah], [bl, bh], [am, bm]) = ([a0 + ia, a1 - ia], [b0 + ib, b1 - ib], [(a0 + a1) / 2.0, (b0 + b1) / 2.0]);
+    [[am, bm], [al, bl], [ah, bh], [al, bh], [ah, bl], [am, bl], [am, bh], [al, bm], [ah, bm]].map(|[pa, pb]| {
         let mut p = [0.0; 3];
         p[axis(face.side)] = face.depth as f32 * unit;
         p[a] = pa;
@@ -325,7 +328,7 @@ pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool
         })
     };
     let mut last = 0;
-    let sees = |eye: V3, face: &Face, points: &[V3; 5]| {
+    let sees = |eye: V3, face: &Face, points: &[V3; POINTS]| {
         let n = normal(face.side).map(|v| v as f32);
         if face.side < RISING && dot(sub(eye, points[0]), n) <= 0.0 {
             return false;

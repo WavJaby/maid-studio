@@ -67,14 +67,19 @@ fn distance(a: Rgb, b: Rgb) -> i32 {
 }
 
 impl Palette {
-    /// Median cut over colours with how much each counts.
+    /// Median cut over colours with how much each counts, then a few rounds that move each colour to the middle of those nearest to it.
     pub fn new(colours: impl IntoIterator<Item = (Rgb, u32)>) -> Self {
-        let mut counts = vec![0u64; 1 << 15];
+        const ROUNDS: usize = 12;
+        let mut sums = vec![[0u64; 4]; 1 << 15];
         for (c, weight) in colours {
-            counts[key(c)] += u64::from(weight);
+            let sum = &mut sums[key(c)];
+            for (s, v) in sum.iter_mut().zip([c[0], c[1], c[2], 1]) {
+                *s += u64::from(v) * u64::from(weight);
+            }
         }
         let middle = |k: usize| -> Rgb { [10, 5, 0].map(|s| ((k >> s & 31) << 3 | 4) as u8) };
-        let all: Vec<(Rgb, u64)> = counts.iter().enumerate().filter(|(_, n)| **n > 0).map(|(k, n)| (middle(k), *n)).collect();
+        // the root of the count: a texture seen once in the world still gets its colours
+        let all: Vec<(Rgb, u64)> = sums.iter().filter(|s| s[3] > 0).map(|s| (std::array::from_fn(|i| (s[i] / s[3]) as u8), s[3].isqrt().max(1))).collect();
         let spread = |part: &[(Rgb, u64)]| -> (u64, usize) {
             let axis = |i: usize| {
                 let (lo, hi) = part.iter().fold((255, 0), |(lo, hi), (c, _)| (c[i].min(lo), c[i].max(hi)));
@@ -82,9 +87,9 @@ impl Palette {
             };
             let widest = (0..3).max_by_key(|&i| axis(i)).unwrap_or(0);
             // a wide box of rare colours and a narrow one of common colours both deserve a cut
-            ((part.iter().map(|p| p.1).sum::<u64>() as f64).sqrt() as u64 * axis(widest) * axis(widest), widest)
+            (part.iter().map(|p| p.1).sum::<u64>() * axis(widest) * axis(widest), widest)
         };
-        let mut boxes = vec![all];
+        let mut boxes = vec![all.clone()];
         while boxes.len() < 255 {
             let Some((at, axis)) = boxes.iter().enumerate().filter(|(_, b)| b.len() > 1).map(|(i, b)| (i, spread(b))).max_by_key(|(_, s)| s.0).map(|(i, s)| (i, s.1)) else { break };
             let mut part = boxes.swap_remove(at);
@@ -104,7 +109,19 @@ impl Palette {
             *c = std::array::from_fn(|i| (b.iter().map(|p| u64::from(p.0[i]) * p.1).sum::<u64>() / n) as u8);
         }
         let used = boxes.len().max(1);
-        let nearest = (0..1 << 15).map(|k| (1..=used).min_by_key(|&i| distance(colours[i], middle(k))).unwrap_or(1) as u8).collect();
+        let near = |colours: &[Rgb; 256], c: Rgb| (1..=used).min_by_key(|&i| distance(colours[i], c)).unwrap_or(1);
+        for _ in 0..ROUNDS {
+            let mut sums = [[0u64; 4]; 256];
+            for &(c, n) in &all {
+                for (s, v) in sums[near(&colours, c)].iter_mut().zip([c[0], c[1], c[2], 1]) {
+                    *s += u64::from(v) * n;
+                }
+            }
+            for (c, s) in colours.iter_mut().zip(&sums).filter(|(_, s)| s[3] > 0) {
+                *c = std::array::from_fn(|i| ((s[i] + s[3] / 2) / s[3]) as u8);
+            }
+        }
+        let nearest = (0..1 << 15).map(|k| near(&colours, middle(k)) as u8).collect();
         Self { colours, nearest }
     }
 
