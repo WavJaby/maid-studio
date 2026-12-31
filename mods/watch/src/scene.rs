@@ -17,7 +17,6 @@ pub struct Quad {
     /// Index into `Scene::sprites`.
     pub sprite: u32,
     pub tint: i32,
-    pub opaque: bool,
     /// The side (down, up, north, south, west, east) whose neighbour can hide it.
     pub cull: Option<u8>,
     /// Block light it gives itself.
@@ -90,7 +89,7 @@ pub struct Scene {
     pub tints: HashMap<(u32, i32), u32>,
 }
 
-const MAGIC: u32 = 0x3157_4157;
+const MAGIC: u32 = 0x3257_4157;
 
 impl Scene {
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
@@ -121,7 +120,7 @@ impl Scene {
                 }
                 u(out, q.sprite)?;
                 u(out, q.tint as u32)?;
-                out.write_all(&[u8::from(q.opaque), q.cull.unwrap_or(255), q.glow, u8::from(q.shade)])?;
+                out.write_all(&[q.cull.unwrap_or(255), q.glow, u8::from(q.shade)])?;
             }
         }
         u(out, self.sprites.len() as u32)?;
@@ -184,8 +183,8 @@ impl Scene {
                 }
                 q.sprite = u(from)?;
                 q.tint = u(from)? as i32;
-                let [opaque, cull, glow, shade] = n(from)?;
-                (q.opaque, q.cull, q.glow, q.shade) = (opaque != 0, (cull != 255).then_some(cull), glow, shade != 0);
+                let [cull, glow, shade] = n(from)?;
+                (q.cull, q.glow, q.shade) = ((cull != 255).then_some(cull), glow, shade != 0);
                 quads.push(q);
             }
             s.states.push(State { name, quads });

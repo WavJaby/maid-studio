@@ -194,7 +194,7 @@ impl World {
             // a fluid's own model is empty; its faces are made from its height
             let quads = quads.into_iter().map(|(q, r)| Quad { sprite: self.layers.get(&(r.array, r.layer)).copied().unwrap_or(0), ..q }).collect();
             let state = State { name, quads };
-            Arc::make_mut(&mut self.shapes).add(&state);
+            Arc::make_mut(&mut self.shapes).add(&state, &self.sprites);
             self.states.push(state);
         }
     }

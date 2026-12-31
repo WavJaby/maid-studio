@@ -22,9 +22,9 @@ report(){
   host build --release > "$W/host-build.log" 2>&1 || fail "host build, see $W/host-build.log"
   for p in $PLACES; do [ -s "$W/$p.scene" ] || fail "no dump $W/$p.scene"; scenes+=("$(cygpath -m "$W/$p.scene")"); done
   "$ROOT/target/watch-host/release/w2a.exe" "${scenes[@]}" | tr -d '\r' > "$W/report.txt" || fail "report"
-  DROP=10 "$ROOT/target/watch-host/release/w2a.exe" "${scenes[@]}" | tr -d '\r' > "$W/report-drop.txt" || fail "report with faces left out"
-  # the control wrote its pictures over the good ones
-  "$ROOT/target/watch-host/release/w2a.exe" "${scenes[@]}" > /dev/null
+  # after the timed run, so that it spoils no time
+  for p in $PLACES; do DROP=10 "$ROOT/target/watch-host/release/w2a.exe" "$(cygpath -m "$W/$p.scene")" | tr -d '\r' > "$W/report-drop-$p.txt" & done
+  wait
   sed 's/^/note /' "$W/report.txt"
   for p in $PLACES; do
     line=$(grep "^SET $p " "$W/report.txt")
@@ -33,7 +33,7 @@ report(){
       line=$(grep "^HOLES $p $kind " "$W/report.txt"); worst=$(echo "$line" | field worst)
       verdict "$([ -n "$worst" ] && [ "$worst" -le $HOLES ] && [ "$(echo "$line" | field centre)" -le $HOLES ] && echo 1)" "holes $p $kind: ${line#HOLES $p $kind }"
     done
-    worst=$(grep "^HOLES $p uncut " "$W/report-drop.txt" | field centre)
+    worst=$(grep "^HOLES $p uncut " "$W/report-drop-$p.txt" | field centre)
     verdict "$([ "${worst:-0}" -gt $HOLES ] && echo 1)" "negative control $p: every 10th face left out shows $worst missing pixels at the centre"
   done
 }

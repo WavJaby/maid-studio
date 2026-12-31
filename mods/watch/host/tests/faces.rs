@@ -1,7 +1,8 @@
 //! Finding and merging on small made-up places whose answer can be counted by hand.
 use watch_host::faces::{Paint, REACH, Seen, merge, origin, visible, within};
 use watch_host::scene::{Pose, Quad, Region, Scene, Sprite, State};
-use watch_host::shapes::{FALLING, RISING, Shapes};
+use watch_host::shapes::{FALLING, Model, RISING, Shapes};
+use watch_host::textures::{HOLE, Palette, compose};
 use std::collections::HashSet;
 
 struct Day;
@@ -22,7 +23,7 @@ fn cuboid(from: [f32; 3], to: [f32; 3], opaque: bool) -> Vec<Quad> {
             at: side.map(|c| std::array::from_fn(|i| if c[i] == 0 { from[i] } else { to[i] } / 16.0)),
             uv: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
             tint: -1,
-            opaque,
+            sprite: u32::from(!opaque),
             shade: true,
             ..Quad::default()
         })
@@ -36,6 +37,16 @@ const SLAB: u16 = 3;
 const PLANT: u16 = 4;
 const WATER: u16 = 5;
 const GLASS: u16 = 6;
+const CHEST: u16 = 7;
+const BED: u16 = 8;
+
+/// One without holes, one with a hole in its first pixel.
+fn sprites() -> Vec<Sprite> {
+    let whole = [90, 90, 90, 255].repeat(256);
+    let mut holed = whole.clone();
+    holed[3] = 0;
+    [whole, holed].map(|rgba| Sprite { edge: 16, rgba }).into()
+}
 
 fn states() -> Vec<State> {
     let state = |name: &str, quads| State { name: name.into(), quads };
@@ -49,6 +60,8 @@ fn states() -> Vec<State> {
         state("minecraft:poppy", vec![plane(lo, hi), plane(hi, lo)]),
         state("minecraft:water[level=0]", vec![]),
         state("minecraft:glass", cuboid([0.0; 3], [16.0; 3], false)),
+        state("minecraft:chest[facing=north,type=single,waterlogged=false]", vec![]),
+        state("minecraft:red_bed[facing=north,part=head]", vec![]),
     ]
 }
 
@@ -59,7 +72,7 @@ fn place(at: impl Fn([i32; 3]) -> u16) -> (Region, Shapes, Pose) {
         region.cells[i] = at(region.position(i));
     }
     let mut shapes = Shapes::new([0; 2]);
-    states().iter().for_each(|s| shapes.add(s));
+    states().iter().for_each(|s| shapes.add(s, &sprites()));
     (region, shapes, Pose { eye: [0.5; 3], yaw: 0.0, pitch: 0.0 })
 }
 
@@ -146,6 +159,55 @@ fn a_record_is_the_twelve_bytes_of_the_format() {
     let records = merge(&region, &top, origin(&pose), 0, &Day);
     // x 2 blocks, y (game z) 4 blocks, z (up) half a block below 0; up, full light; 16 x 16; slot 7; no texel offset
     assert_eq!(records[0].bytes(7), [32, 0, 64, 0, 0xf8, 0xff, 5, 16, 16, 7, 0, 0]);
+}
+
+#[test]
+fn a_plant_in_block_0_has_its_corners_at_the_low_x_end() {
+    let (region, shapes, _) = place(|p| if p == [0, 0, 0] { PLANT } else { AIR });
+    let pose = Pose { eye: [0.5, 0.5, -3.5], yaw: 0.0, pitch: 0.0 };
+    let mut records = merge(&region, &visible(&region, &shapes, &pose, false, 2), [0; 3], 0, &Day);
+    records.sort_by_key(|r| r.direction);
+    let got: Vec<_> = records.iter().map(|r| (r.direction, r.at, r.width, r.height)).collect();
+    assert_eq!(got, [(6, [0, 0, 0], 16, 16), (7, [0, 16, 0], 16, 16)]);
+}
+
+#[test]
+fn index_0_is_a_hole_and_only_where_the_bit_says_so() {
+    let (_, shapes, _) = place(|_| AIR);
+    let palette = Palette::new([([0, 0, 0], 1), ([90, 90, 90], 1)]);
+    assert_ne!(palette.index([0, 0, 0]), HOLE);
+    let holed = |m: &Model| m.faces.iter().filter(|f| f.holes).count();
+    assert_eq!([STONE, LEAVES, SLAB, PLANT, GLASS, CHEST].map(|s| holed(&shapes.models[s as usize])), [0, 6, 0, 2, 6, 0]);
+    for face in shapes.models.iter().flat_map(|m| &m.faces) {
+        let hole = |t: u32| compose(&shapes.templates[t as usize], &sprites(), None).contains(&None);
+        assert_eq!(hole(face.template), face.holes);
+    }
+}
+
+#[test]
+fn an_eye_under_water_sees_the_ground_and_no_water() {
+    let (region, shapes, mut pose) = place(|[_, y, _]| if y < -2 { STONE } else if y < 2 { WATER } else { AIR });
+    let water = |pose: &Pose| visible(&region, &shapes, pose, false, 2).iter().filter(|s| region.cells[s.cell as usize] == WATER).count();
+    assert_eq!(water(&pose), 0);
+    assert!(visible(&region, &shapes, &pose, false, 2).iter().any(|s| region.cells[s.cell as usize] == STONE));
+    pose.eye[1] = 4.5;
+    assert!(water(&pose) > 0);
+}
+
+#[test]
+fn chests_and_beds_are_plain_boxes() {
+    let (region, shapes, pose) = place(|p| match p {
+        [0, -1, 4] => CHEST,
+        [2, -1, 4] => BED,
+        [_, y, _] if y < -1 => STONE,
+        _ => AIR,
+    });
+    let seen = visible(&region, &shapes, &pose, false, 2);
+    let top = |cell: [i32; 3]| seen.iter().find(|s| region.position(s.cell as usize) == cell && s.face.side == 1).map(|s| (s.face.rect, s.face.depth));
+    assert_eq!(top([0, -1, 4]), Some(([1, 1, 15, 15], 14)));
+    assert_eq!(top([2, -1, 4]), Some(([0, 0, 16, 16], 9)));
+    let bed = shapes.models[BED as usize].faces[0];
+    assert_eq!(compose(&shapes.templates[bed.template as usize], &sprites(), None), [Some([0xb0, 0x2e, 0x26]); 256]);
 }
 
 #[test]

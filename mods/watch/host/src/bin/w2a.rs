@@ -1,6 +1,6 @@
 //! `w2a <scene>.scene...`: makes the face set of each dump and checks it against everything a watch could see.
 //! Prints `SET` (times in ms, median of 9; counts), `HOLES` (pixels of 57,600 missing: at the centre, and the worst and the mean of poses up to
-//! 2 blocks and 30 degrees away) and writes <scene>-watch.png beside the dump. Env DROP=n leaves out every nth record: the check must see it.
+//! 2 blocks and 30 degrees away) and writes <scene>-watch.png beside the dump. Env DROP=n leaves out every nth record: the check must see it; no picture then.
 use watch_host::draw::{Flat, Picture, SIDE, draw, holes};
 use watch_host::faces::{self, LIMIT, Material, Record, TURN};
 use watch_host::scene::{Pose, Scene};
@@ -45,7 +45,7 @@ fn main() {
     for path in std::env::args().skip(1) {
         let scene = Scene::read(&mut std::io::BufReader::new(std::fs::File::open(&path).expect("scene"))).expect("scene dump");
         let mut shapes = Shapes::new(scene.fluids);
-        scene.states.iter().for_each(|s| shapes.add(s));
+        scene.states.iter().for_each(|s| shapes.add(s, &scene.sprites));
         let mut tints: Vec<u32> = scene.tints.values().copied().collect();
         tints.sort_unstable();
         tints.dedup();
@@ -100,7 +100,9 @@ fn report(path: &str, place: &Place, drop: usize) {
         let edge = &missing[1..];
         println!("HOLES {name} {label} records={} centre={} worst={} mean={:.1} eyes={}", records.0.len(), missing[0], edge.iter().max().unwrap_or(&0), edge.iter().sum::<usize>() as f64 / edge.len() as f64, eyes.len());
     }
-    save(&format!("{}-watch.png", path.trim_end_matches(".scene")), &show(&cases[2].1, &view.pose));
+    if drop == 0 {
+        save(&format!("{}-watch.png", path.trim_end_matches(".scene")), &show(&cases[2].1, &view.pose));
+    }
 }
 
 fn save(path: &str, p: &Picture) {

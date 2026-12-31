@@ -113,7 +113,7 @@ pub fn finish(view: &View, found: Found, paint: &impl Paint, palette: &Palette, 
 pub fn palette(shapes: &Shapes, sprites: &[Sprite], tints: &[u32]) -> Palette {
     const NEARBY: u32 = 24;
     let texels = |s: &Sprite| s.rgba.chunks_exact(4).filter(|p| p[3] > 25).map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>();
-    let mut all: Vec<([u8; 3], u32)> = sprites.iter().flat_map(|s| texels(s)).map(|c| (c, 1)).collect();
+    let mut all: Vec<([u8; 3], u32)> = sprites.iter().flat_map(texels).map(|c| (c, 1)).collect();
     for t in &shapes.templates {
         let colours: &[u32] = if t.layers.iter().any(|l| l.tinted) { tints } else { &[0xff_ffff] };
         for &tint in colours {

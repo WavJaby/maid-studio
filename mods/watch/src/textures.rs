@@ -7,11 +7,11 @@ use std::collections::HashMap;
 pub const EDGE: usize = 16;
 /// Palette index of a hole.
 pub const HOLE: u8 = 0;
-type Rgb = [u8; 3];
+pub type Rgb = [u8; 3];
 
 /// The 256 texels of a template in a colour, u + 16 v along the face's axes; None = hole.
 pub fn compose(template: &Template, sprites: &[Sprite], tint: Option<u32>) -> [Option<Rgb>; EDGE * EDGE] {
-    let mut out = [None; EDGE * EDGE];
+    let mut out = [template.flat; EDGE * EDGE];
     for layer in &template.layers {
         let Some(sprite) = sprites.get(layer.sprite as usize).filter(|s| s.edge > 0) else { continue };
         let colour = tint.filter(|_| layer.tinted).unwrap_or(0xff_ffff);

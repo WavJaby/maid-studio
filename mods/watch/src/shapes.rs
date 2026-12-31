@@ -1,6 +1,7 @@
 //! Block models as faces on the 1/16 grid of the watch's record: which faces a state has, which neighbours they hide, how much of the
 //! cell blocks a look. Everything that depends on the state alone, worked out once per state.
-use crate::scene::{Quad, State, WATER_TINT};
+use crate::scene::{Quad, Sprite, State, WATER_TINT};
+use crate::textures::{Rgb, compose};
 use std::collections::HashMap;
 
 /// 1/16 block, the unit of the record.
@@ -36,11 +37,13 @@ pub struct Layer {
 pub const UV: f32 = 4096.0;
 
 /// Sprites laid over each other (a grass block's side: dirt, then the tinted grass), first below.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Template {
     pub layers: Vec<Layer>,
     /// Holes painted over: leaves drawn solid.
     pub filled: bool,
+    /// One colour all over, in place of layers.
+    pub flat: Option<Rgb>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,12 +101,11 @@ impl Shapes {
     pub fn new(fluids: [u32; 2]) -> Self {
         let mut shapes = Self::default();
         let whole = [0, 0, UV as i32, 0, 0, UV as i32];
-        shapes.fluids = [Fluid::Water, Fluid::Lava].map(|f| shapes.template(vec![Layer { sprite: fluids[f as usize], uv: whole, tinted: f == Fluid::Water }], false));
+        shapes.fluids = [Fluid::Water, Fluid::Lava].map(|f| shapes.template(Template { layers: vec![Layer { sprite: fluids[f as usize], uv: whole, tinted: f == Fluid::Water }], ..Template::default() }));
         shapes
     }
 
-    fn template(&mut self, layers: Vec<Layer>, filled: bool) -> u32 {
-        let t = Template { layers, filled };
+    fn template(&mut self, t: Template) -> u32 {
         if let Some(&id) = self.known.get(&t) {
             return id;
         }
@@ -113,7 +115,7 @@ impl Shapes {
         id
     }
 
-    pub fn add(&mut self, state: &State) {
+    pub fn add(&mut self, state: &State, sprites: &[Sprite]) {
         let block = state.name.split('[').next().unwrap_or_default();
         let mut model = Model { leaves: block.ends_with("leaves"), fluid: fluid(&state.name), ..Model::default() };
         // quads that round to the same place are layers of one face
@@ -127,7 +129,6 @@ impl Shapes {
                 // the back of a crossed plane: a diagonal is seen from both sides
                 Some(_) if face.side >= RISING => {}
                 Some((under, layers)) => {
-                    under.holes &= face.holes;
                     under.tint = under.tint.or(face.tint);
                     under.glow = under.glow.max(face.glow);
                     layers.push(layer);
@@ -139,9 +140,19 @@ impl Shapes {
             }
         }
         for (mut face, layers) in stacks {
-            face.filled = self.template(layers.clone(), model.leaves);
-            face.template = self.template(layers, false);
+            let plain = Template { layers, ..Template::default() };
+            // by the pixels it shows, not by the game's render layer: without the bit no texel may be a hole
+            let texels = compose(&plain, sprites, None);
+            let [a0, b0, a1, b1] = face.rect;
+            face.holes = (b0..b1).any(|b| (a0..a1).any(|a| texels[(a.rem_euclid(CELL) + b.rem_euclid(CELL) * CELL) as usize].is_none()));
+            face.filled = self.template(Template { filled: model.leaves, ..plain.clone() });
+            face.template = self.template(plain);
             model.faces.push(face);
+        }
+        // the game draws these as entities: no quads
+        if let Some((from, to, colour)) = furniture(block).filter(|_| model.faces.is_empty()) {
+            let template = self.template(Template { flat: Some(colour), ..Template::default() });
+            model.faces.extend((0..6).map(|side| cuboid(side, from, to, template)));
         }
         let whole = |f: &Face| f.rect == [0, 0, CELL, CELL];
         for side in 0..6 {
@@ -191,6 +202,42 @@ fn fluid(name: &str) -> Option<(Fluid, i32)> {
         "minecraft:bubble_column" | "minecraft:kelp" | "minecraft:kelp_plant" | "minecraft:seagrass" | "minecraft:tall_seagrass" => Some((Fluid::Water, SOURCE)),
         _ => (property(name, "waterlogged") == Some("true")).then_some((Fluid::Water, SOURCE)),
     }
+}
+
+/// Corners and colour of the plain box that stands for a chest or half a bed.
+fn furniture(block: &str) -> Option<([i32; 3], [i32; 3], Rgb)> {
+    let name = block.strip_prefix("minecraft:")?;
+    if name.ends_with("chest") {
+        let colour = if name == "ender_chest" { [0x2c, 0x3e, 0x40] } else if name.contains("copper") { [0xc0, 0x6c, 0x50] } else { [0xa0, 0x70, 0x30] };
+        return Some(([1, 0, 1], [15, 14, 15], colour));
+    }
+    let dye = match name.strip_suffix("_bed")? {
+        "white" => 0xf9_fffe,
+        "orange" => 0xf9_801d,
+        "magenta" => 0xc7_4ebd,
+        "light_blue" => 0x3a_b3da,
+        "yellow" => 0xfe_d83d,
+        "lime" => 0x80_c71f,
+        "pink" => 0xf3_8baa,
+        "gray" => 0x47_4f52,
+        "light_gray" => 0x9d_9d97,
+        "cyan" => 0x16_9c9c,
+        "purple" => 0x89_32b8,
+        "blue" => 0x3c_44aa,
+        "brown" => 0x83_5432,
+        "green" => 0x5e_7c16,
+        "black" => 0x1d_1d21,
+        _ => 0xb0_2e26u32,
+    };
+    Some(([0; 3], [CELL, 9, CELL], [16, 8, 0].map(|s| (dye >> s) as u8)))
+}
+
+/// One side of a box within the cell.
+fn cuboid(side: u8, from: [i32; 3], to: [i32; 3], template: u32) -> Face {
+    let [a, b] = plane_axes(side);
+    let depth = if side % 2 == 1 { to } else { from }[axis(side)];
+    let flush = depth == CELL * i32::from(side % 2 == 1);
+    Face { side, rect: [from[a], from[b], to[a], to[b]], depth, flush, template, filled: template, tint: None, holes: false, glow: 0, shade: true }
 }
 
 /// How high the cell is filled with something no look passes, from its bottom: a whole cube 16, a bottom slab 8.
@@ -256,7 +303,7 @@ fn place(quad: &Quad) -> Option<(Face, Layer)> {
         template: 0,
         filled: 0,
         tint: (quad.tint >= 0).then_some(quad.tint),
-        holes: !quad.opaque,
+        holes: false,
         glow: quad.glow,
         shade: quad.shade && side < RISING,
     };

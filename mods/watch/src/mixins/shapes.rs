@@ -16,7 +16,6 @@ fn watch_shapes(game: &Game<'_>, blocks: &[horizon_world::registry::BlockStateId
                     uv: quad.uv,
                     sprite: 0,
                     tint: quad.tint_index,
-                    opaque: face.opaque || face.translucent,
                     cull: quad.cull.map(|side| side as u8),
                     glow: quad.light_emission,
                     shade: quad.shade,
