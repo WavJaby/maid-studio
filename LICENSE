@@ -19,13 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-------------------------------------------------------------------------------
-
-Not covered by the licence above:
-
-mods/maid/src/main/resources/resourcepacks/desk/assets/touhou_little_maid/models/bedrock/block/computer.json
-is a changed copy of a model of Touhou Little Maid by tartaric_acid and
-contributors, under CC BY-NC-SA 4.0
-(https://creativecommons.org/licenses/by-nc-sa/4.0/). The changes are listed in
-computer.notice.txt beside it.

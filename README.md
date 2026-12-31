@@ -19,7 +19,7 @@ Tests that play the game are the scripts in each mod's `gate` folder. They need 
 
 ## Licence
 
-[MIT](LICENSE), except one model file under CC BY-NC-SA 4.0 (non-commercial), named at the end of the licence file.
+[MIT](LICENSE), except one model file under CC BY-NC-SA 4.0 (non-commercial), named in [NOTICE](NOTICE).
 
 No files of Minecraft are included, and of the maid mod only that one changed model. Everything else is read from the player's own copies.
 
