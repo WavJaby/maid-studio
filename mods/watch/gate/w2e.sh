@@ -31,6 +31,8 @@ rawait(){ LOG=$RLOG await "$@"; }
 w(){ echo "$*" >> "$CONTROL"; }
 next(){ local n; n=$(rsaid "$1" | wc -l); w "$2"; rawait "$1" $((n + 1)) "${3:-30}"; }
 
+# the game's own option, as the watch's trial installation has it: its firmware has no jump button
+GAME_OPTIONS=autoJump:true
 begin "$([ "$MODE" = build ] && echo build)"
 rm -f "$W"/*.rec "$W"/relay*.log "$W"/relay*.ctl
 ACCESS="$GAME/config/horizon_watch"
@@ -83,8 +85,10 @@ relay walk
 session >/dev/null
 home; pos; x0=$X z0=$Z; w walk 1,0; sleep 2; w walk 0,0; sleep 1; pos; d=$(moved $x0 $z0 $X $Z)
 verdict "$(still && awk -v d="$d" 'BEGIN{exit !(d > 5)}' && echo 1)" "walk by input: $d blocks in 2 s, then still with nothing held"
+# a wall two high ends the platform: held keys may not walk the player off it
+run "fill -8 200 14 8 201 14 minecraft:smooth_stone"
 # one block high from z=4 on
-run "fill -8 200 4 8 200 30 minecraft:smooth_stone"
+run "fill -8 200 4 8 200 13 minecraft:smooth_stone"
 step(){ home; w walk 1,0; sleep 2; w walk 0,0; sleep 1.5; pos; }
 step; up="y=$Y z=$Z"
 verdict "$(awk -v y="$Y" -v z="$Z" 'BEGIN{exit !(y == 201 && z > 5)}' && echo 1)" "auto-jump on: input alone walks up a one-block step ($up)"
@@ -92,7 +96,7 @@ m "autojump off"; await "AUTOJUMP off Ok" >/dev/null
 step; flat="y=$Y z=$Z"
 verdict "$(awk -v y="$Y" -v z="$Z" 'BEGIN{exit !(y == 200 && z < 4)}' && echo 1)" "auto-jump off: the same input stops at the step ($flat)"
 m "autojump on"; await "AUTOJUMP on Ok" >/dev/null
-run "fill -8 200 4 8 200 30 minecraft:air"
+run "fill -8 200 4 8 200 13 minecraft:air"
 
 # --- the relay is killed while walking: keys released, a new try
 home; w walk 1,0; sleep 1; relay_stop; sleep 1
