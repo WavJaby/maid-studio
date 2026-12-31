@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # W2b gate (plan/mods/watch W2b): the link played in the hidden game against the mod's own stand-in for the backend and the watch; no socket, nothing leaves the PC.
-# Prints `GATE W2b PASS|FAIL <point> <numbers>`. Start through .agents/skills/leased-gate/leased.sh; `build` as the argument: compile only. Env: lib.sh.
+# Prints `GATE W2b PASS|FAIL <point> <numbers>`. Only one gate may run on a PC at a time; `build` as the argument: compile only. Env: lib.sh.
 # Recordings (game textures inside: .tmp only) and the full log: <work> = <checkout>/.tmp/watch-probe/w2b/; the layout is in src/standin.rs.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2b

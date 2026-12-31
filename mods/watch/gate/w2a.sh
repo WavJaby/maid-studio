@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # W2a gate (plan/mods/watch W2a): face sets at a forest's edge, among its trees, in a village, a yard of odd shapes and indoors. Host tests, then the hidden game: scene dumps with the camera's
 # picture of each place, sets built on a thread while the player walks. Then the host report over the dumps, and once more with faces left out.
-# Prints `GATE W2a PASS|FAIL <point> <numbers>`. Start through .agents/skills/leased-gate/leased.sh; `build` as the argument: compile only. Env: lib.sh.
+# Prints `GATE W2a PASS|FAIL <point> <numbers>`. Only one gate may run on a PC at a time; `build` as the argument: compile only. Env: lib.sh.
 # `dumps` as the argument: only the host part, over the dumps of the last run; needs no lease. Pairs of pictures: <work>/<place>-camera.png, -watch.png.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2a
