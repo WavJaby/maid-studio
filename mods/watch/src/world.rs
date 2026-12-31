@@ -325,6 +325,8 @@ pub fn live(on: bool) {
     LIVE.store(on, Relaxed);
     let mut slot = world();
     let Some(w) = slot.as_mut() else { return };
+    // a set still on its way counts from now
+    w.began = w.began.and(Some(Instant::now()));
     let count = std::mem::replace(&mut w.count, Count { since: on.then(Instant::now), ..Count::default() });
     if !on {
         count.say();
@@ -341,9 +343,9 @@ impl Count {
         let seconds = self.since.map_or(0.0, |s| s.elapsed().as_secs_f64());
         let of = |f: fn(&Set) -> f64| spread(&mut self.sets.iter().map(f).collect::<Vec<_>>());
         let parts = [of(|s| s.times.find), of(|s| s.times.again), of(|s| s.times.merge), of(|s| s.times.textures), of(|s| s.times.total())];
-        let counts = [of(|s| s.seen as f64), of(|s| s.records.len() as f64), of(|s| s.holed() as f64), of(|s| s.textures.slots.len() as f64), of(|s| s.textures.new.len() as f64), of(|s| s.cut.records as f64)];
+        let counts = [of(|s| s.seen as f64), of(|s| s.records.len() as f64), of(|s| s.holed() as f64), of(|s| s.textures.slots.len() as f64), of(|s| s.textures.new.len() as f64), of(|s| s.cut.records as f64), of(|s| s.cut.plants as f64)];
         say!(
-            "LIVE seconds={seconds:.1} sets={} whole_ms={} find_ms={} again_ms={} merge_ms={} textures_ms={} thread_ms={} seen={} records={} holed={} slots={} new_textures={} cut_records={} short={} solid_sets={} read_ms={} reads={} cells_read={} answer_ms={}",
+            "LIVE seconds={seconds:.1} sets={} whole_ms={} find_ms={} again_ms={} merge_ms={} textures_ms={} thread_ms={} seen={} records={} holed={} slots={} new_textures={} cut_records={} short={} solid_sets={} plants_cut={} radius={} read_ms={} reads={} cells_read={} answer_ms={}",
             self.sets.len(),
             spread(&mut self.whole),
             parts[0],
@@ -359,6 +361,8 @@ impl Count {
             counts[5],
             self.sets.iter().map(|s| s.textures.short).sum::<usize>(),
             self.sets.iter().filter(|s| s.cut.solid_leaves).count(),
+            counts[6],
+            self.sets.iter().map(|s| s.cut.radius).fold(faces::RADIUS, f32::min),
             spread(&mut self.reads),
             self.reads.len(),
             self.cells,
