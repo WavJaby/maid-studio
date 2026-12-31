@@ -1,5 +1,6 @@
 //! The mod side of the face sets: keeps the cells around the player current, answers what a set asks, runs the thread that makes them.
-use crate::faces::{self, REACH};
+use crate::faces::{self, Limit, REACH};
+use crate::link;
 use crate::scene::{Pose, Quad, Region, Scene, Sprite, State, UNKNOWN, WATER_TINT};
 use crate::set::{self, Found, Paints, Set, View};
 use crate::shapes::Shapes;
@@ -28,11 +29,12 @@ pub fn quads(quads: Vec<(Quad, SpriteRef)>) {
 
 enum Work {
     Find(View),
-    Finish(Box<View>, Found, Paints),
+    /// For a session (0: none), with leaves solid above so many faces.
+    Finish(Box<View>, Found, Paints, u32, usize),
 }
 enum Answer {
     Found(Box<View>, Found),
-    Done(Set),
+    Done(Set, u32, Arc<Palette>),
 }
 
 struct World {
@@ -57,6 +59,8 @@ struct World {
     began: Option<Instant>,
     from: Pose,
     dirty: bool,
+    /// The session the set under way is for.
+    session: u32,
     count: Count,
 }
 
@@ -123,6 +127,7 @@ impl World {
             began: None,
             from: Pose::default(),
             dirty: true,
+            session: 0,
             count: Count::default(),
         };
         // every block texture in one call: each call uncompresses the game's whole store
@@ -241,7 +246,9 @@ impl World {
         self.center = center;
         let old = Arc::clone(&self.region);
         self.fill(host, |p| old.get(p));
-        self.count.reads.push(ms(start));
+        if LIVE.load(Relaxed) {
+            self.count.reads.push(ms(start));
+        }
     }
 
     fn view(&self, host: &dyn ClientHost, pose: Pose) -> View {
@@ -304,6 +311,10 @@ fn texture(id: &Identifier) -> String {
 fn current<'a>(host: &dyn ClientHost, slot: &'a mut Option<World>, center: [i32; 3]) -> Option<&'a mut World> {
     let level = host.level(host.dimension())?;
     if slot.as_ref().is_none_or(|w| w.level != level || w.version != host.block_sprites_version()) {
+        // the watch holds textures and faces of the old one
+        if slot.is_some() {
+            crate::link::restart();
+        }
         *slot = World::new(host, center);
     }
     slot.as_mut()
@@ -383,16 +394,22 @@ fn some(tints: impl Iterator<Item = u32>) -> Vec<u32> {
 fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
     let mut slots = Slots::default();
     // the session's, from the first set's surroundings; a new world starts a new thread
-    let mut palette: Option<Palette> = None;
+    let mut palette: Option<Arc<Palette>> = None;
+    let mut last = 0;
     while let Ok(job) = work.recv() {
         let answer = match job {
             Work::Find(view) => {
                 let found = set::find(&view);
                 Answer::Found(Box::new(view), found)
             }
-            Work::Finish(view, found, paints) => {
-                let palette = palette.get_or_insert_with(|| set::palette(&view.shapes, &view.sprites, &some(paints.tints.values().copied())));
-                Answer::Done(set::finish(&view, found, &paints, palette, &mut slots, faces::LIMIT))
+            Work::Finish(view, found, paints, session, solid) => {
+                // a new session's watch holds no texture
+                if session != last {
+                    (slots, last) = (Slots::default(), session);
+                }
+                let palette = palette.get_or_insert_with(|| Arc::new(set::palette(&view.shapes, &view.sprites, &some(paints.tints.values().copied()))));
+                let set = set::finish(&view, found, &paints, palette, &mut slots, Limit { solid, all: faces::LIMIT });
+                Answer::Done(set, session, Arc::clone(palette))
             }
         };
         if answers.send(answer).is_err() {
@@ -401,9 +418,15 @@ fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
     }
 }
 
-/// Once a frame while `live on`: answers the thread and starts the next set when the player moved, turned or a block changed.
+/// The world was left: its thread ends with it.
+pub fn leave() {
+    *world() = None;
+}
+
+/// Once a frame while a session runs or `live on`: answers the thread and starts the next set when the player moved, turned or a block changed.
 pub fn frame(host: &dyn ClientHost) {
-    if !LIVE.load(Relaxed) {
+    let session = link::session();
+    if !LIVE.load(Relaxed) && session.is_none() {
         return;
     }
     let Some(pose) = pose(host) else { return };
@@ -421,22 +444,31 @@ pub fn frame(host: &dyn ClientHost) {
         Ok(Answer::Found(view, found)) => {
             let start = Instant::now();
             let paints = w.paints(host, &view.region, &found);
-            w.count.answers.push(ms(start));
+            if LIVE.load(Relaxed) {
+                w.count.answers.push(ms(start));
+            }
             if let Some((jobs, _)) = &w.thread {
-                let _ = jobs.send(Work::Finish(view, found, paints));
+                let _ = jobs.send(Work::Finish(view, found, paints, w.session, link::solid()));
             }
         }
-        Ok(Answer::Done(set)) => {
+        Ok(Answer::Done(set, of, palette)) => {
             w.busy = false;
-            if let Some(began) = w.began {
-                w.count.whole.push(ms(began));
+            if of != 0 {
+                link::put_set(of, &palette, &set);
             }
-            w.count.sets.push(set);
+            if LIVE.load(Relaxed) {
+                w.count.whole.extend(w.began.map(ms));
+                w.count.sets.push(set);
+            }
         }
         Err(_) => {}
     }
     let due = w.began.is_none_or(|b| b.elapsed().as_secs_f64() >= 1.0 / PER_SECOND);
-    if !w.busy && due && (w.dirty || w.from != pose) {
+    // only once the set before is shown; the first of a session at once
+    let (session, first) = (session.unwrap_or(0), session.is_some_and(|s| s != w.session));
+    let free = session == 0 || link::wants_set() == Some(session);
+    if !w.busy && free && (first || due && (w.dirty || w.from != pose)) {
+        w.session = session;
         (w.busy, w.dirty, w.from, w.began) = (true, false, pose, Some(Instant::now()));
         let view = w.view(host, pose);
         if let Some((jobs, _)) = &w.thread {

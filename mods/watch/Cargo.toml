@@ -3,5 +3,9 @@ name = "mod-horizon-watch"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# the gates' probe and stand-in, driven by a file: only the gates' own builds switch it on (gate/lib.sh)
+probe = []
+
 [dependencies]
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }

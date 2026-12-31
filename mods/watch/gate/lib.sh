@@ -14,6 +14,8 @@ build(){
   pin_engine "$I" "$W/instance.log"
   rm -rf "$W/package"; mkdir -p "$W/package"
   (cd "$MOD" && cp -r horizon-mod.toml Cargo.toml Cargo.lock src "$W/package/") || fail "package copy"
+  # the probe is in no build but the gates'
+  sed -i 's/^probe = \[\]/default = ["probe"]\n&/' "$W/package/Cargo.toml"; grep -q '^default = \["probe"\]' "$W/package/Cargo.toml" || fail "probe feature"
   "$L" native-build "$(cygpath -w "$W/package")" --instance "$I" --trust-native-code > "$W/build.log" 2>&1 || fail "native build, see $W/build.log"
   keep_built "$I" "$W/build.log" "$W/instance.log"
   CTL=$HORIZON_LAUNCHER_HOME/versions/$BUILT/horizon-ctl.exe

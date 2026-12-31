@@ -1,4 +1,5 @@
 //! The mod side of the camera: pose, readback ring bookkeeping, saving a picture on request (the proof; nothing is encoded otherwise).
+#[cfg(feature = "probe")]
 use crate::stats;
 use std::any::Any;
 use std::sync::Mutex;
@@ -13,6 +14,8 @@ const RING: usize = 3;
 pub struct Shot {
     at: Instant,
     frame: u64,
+    /// A far picture for this session, seen from here.
+    far: Option<(u32, [f32; 2], [f64; 3])>,
 }
 
 type Once = Box<dyn FnOnce() + Send>;
@@ -29,6 +32,9 @@ struct Camera {
     poll: Option<Box<dyn Fn() + Send>>,
     format: String,
     save: Option<String>,
+    /// A far picture asked for and not begun; and whether one is on its way.
+    far: Option<u32>,
+    far_out: bool,
 }
 
 static CAMERA: Mutex<Camera> = Mutex::new(Camera {
@@ -42,12 +48,15 @@ static CAMERA: Mutex<Camera> = Mutex::new(Camera {
     poll: None,
     format: String::new(),
     save: None,
+    far: None,
+    far_out: false,
 });
 
 fn camera() -> std::sync::MutexGuard<'static, Camera> {
     CAMERA.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(feature = "probe")]
 pub fn switch(on: bool, wide: bool) {
     let mut c = camera();
     (c.on, c.wide) = (on, wide);
@@ -57,29 +66,44 @@ pub fn pose(pose: Option<([f64; 3], f32, f32)>) {
     camera().pose = pose;
 }
 
+#[cfg(feature = "probe")]
 pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
+/// One far picture for the session at the next frame, unless one is under way.
+pub fn far_next(session: u32) {
+    let mut c = camera();
+    if !c.far_out {
+        (c.far, c.far_out) = (Some(session), true);
+    }
+}
+
 pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
     let c = camera();
-    let (fov, side) = if c.wide { (88.9, 336) } else { (70.0, 240) };
-    c.pose.filter(|_| c.on).map(|(eye, yaw, pitch)| (eye, yaw, pitch, fov, side))
+    let (fov, side) = if c.wide || c.far.is_some() { (88.9, 336) } else { (70.0, 240) };
+    c.pose.filter(|_| c.on || c.far.is_some()).map(|(eye, yaw, pitch)| (eye, yaw, pitch, fov, side))
 }
 
 pub fn begin_shot() -> Option<Shot> {
     let mut c = camera();
     if c.in_flight >= RING {
+        #[cfg(feature = "probe")]
         stats::skipped();
         return None;
     }
     c.in_flight += 1;
-    Some(Shot { at: Instant::now(), frame: c.frame })
+    let pose = c.pose;
+    let far = c.far.take().zip(pose).map(|(session, (eye, yaw, pitch))| (session, [yaw, pitch], eye));
+    Some(Shot { at: Instant::now(), frame: c.frame, far })
 }
 
 pub fn end_shot(buffer: Box<dyn Any + Send>) {
     let mut c = camera();
     c.in_flight -= 1;
+    if c.in_flight == 0 && c.far.is_none() {
+        c.far_out = false;
+    }
     c.free.push(buffer);
 }
 
@@ -132,17 +156,33 @@ struct Picture {
 }
 
 pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8) {
+    if let Some((session, look, eye)) = shot.far {
+        let picture = Picture { data, size, stride, kind };
+        std::thread::spawn(move || {
+            let mut rgb = Vec::new();
+            to_rgb(&picture, &mut rgb);
+            let pixels: Vec<u16> = rgb.chunks_exact(3).map(|p| u16::from(p[0] >> 3) << 11 | u16::from(p[1] >> 2) << 5 | u16::from(p[2] >> 3)).collect();
+            crate::link::put_far(session, look, eye, &pixels);
+        });
+        return;
+    }
+    #[cfg(feature = "probe")]
+    proof(shot, Picture { data, size, stride, kind });
+}
+
+#[cfg(feature = "probe")]
+fn proof(shot: Shot, picture: Picture) {
     let (frames, save) = {
         let mut c = camera();
         (c.frame - shot.frame, c.save.take())
     };
     stats::arrived(shot.at.elapsed().as_secs_f64() * 1000.0, frames as f64);
     if let Some(path) = save {
-        let picture = Picture { data, size, stride, kind };
         std::thread::spawn(move || write(&picture, &path));
     }
 }
 
+#[cfg(feature = "probe")]
 fn write(p: &Picture, path: &str) {
     let mut rgb = Vec::new();
     to_rgb(p, &mut rgb);
