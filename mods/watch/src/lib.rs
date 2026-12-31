@@ -1,4 +1,4 @@
-//! HorizonWatch probe (plan/mods/watch W1). Driven by lines appended to `<game>/watch-probe.txt`; answers on stderr as `[watch] ...`.
+//! HorizonWatch probe (plan/mods/watch W1, W2a). Driven by lines appended to `<game>/watch-probe.txt`; answers on stderr as `[watch] ...`.
 /// Not `eprintln!`: it panics once the launcher holding the other end of the pipe is closed, and that ends the game.
 macro_rules! say {
     ($($a:tt)*) => {{
@@ -9,11 +9,20 @@ macro_rules! say {
 mod aim;
 mod blocks;
 mod camera;
+pub mod faces;
 mod input;
+mod png;
+pub mod scene;
+pub mod set;
+pub mod shapes;
 mod stats;
+pub mod textures;
+mod world;
 
 // public: the mixin helpers call them from inside the game
 pub use camera::{Shot, VIEW_ID, after_submit, arrived, begin_shot, end_shot, format, free_buffer, set_poll, unreadable, view_request};
+pub use scene::Quad;
+pub use world::{quads, wants_quads};
 
 use mod_api::{self, *};
 use std::path::PathBuf;
@@ -49,6 +58,7 @@ impl Hooks for HorizonWatch {
             Some((eye, yaw, pitch))
         });
         camera::pose(pose);
+        world::frame(host);
     }
 
     fn render_frame_post(&self, _: &mut dyn ClientHost, _: &mut RenderFramePostEvent) {
@@ -82,10 +92,12 @@ impl Hooks for HorizonWatch {
 
     fn client_block_changed(&self, _: &dyn ClientHost, event: &mut ClientBlockChangedEvent<'_>) {
         blocks::changed([event.pos.x, event.pos.y, event.pos.z], event.predicted);
+        world::changed([event.pos.x, event.pos.y, event.pos.z]);
     }
 
     fn client_chunk_load(&self, _: &mut dyn ClientHost, event: &mut ClientChunkLoadEvent<'_>) {
         blocks::client_load(event.chunk);
+        world::loaded(event.chunk);
     }
 
     fn client_chunk_unload(&self, _: &mut dyn ClientHost, _: &mut ClientChunkUnloadEvent<'_>) {
@@ -140,6 +152,8 @@ fn command(host: &mut dyn ClientHost, line: &str) {
         "blocks" => blocks::time(host, rest),
         "keep" => blocks::keep(host),
         "check" => blocks::check(host, rest),
+        "dump" => world::dump(host, rest),
+        "live" => world::live(rest != "off"),
         "measure" => {
             let (label, seconds) = rest.split_once(' ').unwrap_or((rest, "8"));
             stats::start(label, seconds.parse().unwrap_or(8.0));
