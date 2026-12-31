@@ -1,8 +1,9 @@
-//! The gate's stand-in for the backend and the watch behind it, in this process at the place of the socket: nothing leaves the PC.
+//! The gates' stand-in for the backend and the watch behind it: in the game at the place of the socket (W2b), or behind a real port on
+//! 127.0.0.1 in host/src/bin/relay.rs (W2e). Nothing leaves the PC.
 //! It checks the sign-in, answers like the watch, and records every message both ways.
 //! Recording: `VXR1`, then records, little endian: time in ms u32, kind u8 (`Kind`), length u32, then the bytes. Binary records are whole wire messages.
 //! While `game` is off the watch sends nothing.
-use crate::route::{Event, Sent, Socket};
+use crate::route::{Dial, Event, Sent, Socket};
 use crate::wire::{self, Input, Look, Phase, watch};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -11,9 +12,8 @@ use std::time::Instant;
 
 pub static STANDIN: Mutex<Option<Standin>> = Mutex::new(None);
 
-/// What the gate's access file holds.
+/// What the access file holds where the stand-in takes the socket's place.
 const URL: &str = "wss://watch.invalid/game";
-const AUTH: &str = r#"{"type":"auth","key":"gate"}"#;
 #[derive(Clone, Copy)]
 enum Kind {
     ToWatch = 0,
@@ -29,6 +29,10 @@ pub struct Standin {
     record: BufWriter<File>,
     ticket: u64,
     events: Vec<(u64, Event)>,
+    /// The only sign-in taken.
+    auth: String,
+    /// How much the game holds just now, where this process can ask.
+    held: Option<fn() -> usize>,
     /// Close code to answer the next sign-in with.
     refuse: Option<u16>,
     signed: bool,
@@ -56,7 +60,7 @@ pub struct Standin {
 }
 
 impl Standin {
-    pub fn new(path: &str, refuse: Option<u16>) -> std::io::Result<Self> {
+    pub fn new(path: &str, refuse: Option<u16>, key: &str, held: Option<fn() -> usize>) -> std::io::Result<Self> {
         let now = Instant::now();
         let mut record = BufWriter::new(File::create(path)?);
         record.write_all(b"VXR1")?;
@@ -65,6 +69,8 @@ impl Standin {
             record,
             ticket: 0,
             events: Vec::new(),
+            auth: format!(r#"{{"type":"auth","key":"{key}"}}"#),
+            held,
             refuse,
             signed: false,
             silent: false,
@@ -243,14 +249,14 @@ impl Standin {
 }
 
 impl Socket for Standin {
-    fn open(&mut self, url: &str) -> Option<u64> {
+    fn open(&mut self, to: &Dial) -> Option<u64> {
         self.ticket += 1;
-        say!("STANDIN open {} address={}", self.ticket, url == URL);
+        say!("STANDIN open {} address={}", self.ticket, matches!(to, Dial::Game(url) if url == URL));
         self.events.push((self.ticket, Event::Open));
         Some(self.ticket)
     }
     fn text(&mut self, _: u64, text: &str) -> Sent {
-        let ok = text == AUTH && self.refuse.is_none();
+        let ok = text == self.auth && self.refuse.is_none();
         say!("STANDIN sign-in ok={ok}");
         if !ok {
             self.events.push((self.ticket, Event::Closed(Some(self.refuse.unwrap_or(4003)))));
@@ -287,7 +293,7 @@ impl Socket for Standin {
                 self.answer(message);
             }
         }
-        if self.silent && !self.released && crate::input::held() == 0 {
+        if self.silent && !self.released && self.held.is_some_and(|held| held() == 0) {
             self.released = true;
             say!("STANDIN released after_ms={}", self.input_at.elapsed().as_millis());
         }

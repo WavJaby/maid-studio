@@ -6,5 +6,8 @@ description = "The game-free modules of mods/watch with their tests, a software 
 
 [workspace]
 
+[dependencies]
+tungstenite = "0.30"
+
 [profile.dev]
 opt-level = 2

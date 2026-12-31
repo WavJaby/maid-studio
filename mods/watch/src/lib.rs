@@ -13,6 +13,7 @@ mod camera;
 pub mod faces;
 mod input;
 mod link;
+mod local;
 #[cfg(watch_probe)]
 mod png;
 #[cfg(watch_probe)]

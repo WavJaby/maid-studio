@@ -55,6 +55,9 @@ run "tp @s -240 ~1 32 90 0"; sleep 2; w look 140,-5; sleep 2; w look 140,35; sle
 next "STANDIN closed" "remote off" >/dev/null
 line=$(python -I "$MOD/gate/record.py" walk "$W/walk.rec" | tr -d '\r'); echo "note walk.rec $line"
 verdict "$([ "${line%% *}" = OK ] && echo 1)" "recording while walking and turning, with a teleport: ${line#OK }"
+# a pose a client tick; only the watch's window may hold one back
+lost=$(echo "$line" | field gaps); full=$(echo "$line" | field window_full)
+verdict "$([ -n "$lost" ] && [ "$lost" = "$full" ] && echo 1)" "poses of one session without a missing tick: $lost gaps, $(echo "$line" | field ticks_missing) ticks, $full of them with the window full, of $(echo "$line" | field poses) poses"
 
 # --- the rest: each thing the watch may do, and every way a session ends
 state(){ STATES=$((STATES + 1)); next "STATE s$STATES " "state s$STATES"; }

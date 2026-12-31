@@ -1,6 +1,8 @@
 //! The game-free modules of mods/watch, compiled without the game, and a stand-in for the watch's drawing.
 #[path = "../../src/faces.rs"]
 pub mod faces;
+#[path = "../../src/local.rs"]
+pub mod local;
 #[path = "../../src/png.rs"]
 pub mod png;
 #[path = "../../src/qoi.rs"]

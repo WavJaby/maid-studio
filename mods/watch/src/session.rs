@@ -267,14 +267,18 @@ impl Session {
         }
     }
 
-    /// Hands every message due now to `send`; one it refuses (false) stays and is offered again.
+    /// Hands every message due now to `send`; one it refuses (false) stays and is offered again. A pose is due whatever the rate says.
     pub fn send(&mut self, now: Duration, mut send: impl FnMut(&[u8]) -> bool) {
         self.credit = (self.credit + now.saturating_sub(self.credited).as_secs_f64() * RATE).min(SAVED);
         self.credited = now;
         let Some(r) = &mut self.running else { return };
-        while self.credit > 0.0 {
+        loop {
             // nothing is valid before `world`; then the pose, which is small and old at once
             let pose = r.pose.filter(|_| r.sent > 0).map(|p| wire::pose(&Pose { seq: r.seq, look: r.tell, ..p }));
+            // a pose leaves in its tick, only the window holds it; its bytes are charged, so the rate over time stays
+            if pose.is_none() && self.credit <= 0.0 {
+                return;
+            }
             let from_set = r.set.front();
             let Some(message) = pose.as_ref().or(from_set).or(r.rows.front()) else { return };
             let (length, open) = (message.len() as u32, r.sent - r.received);
