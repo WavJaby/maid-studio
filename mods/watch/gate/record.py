@@ -1,4 +1,5 @@
-"""Checks a recording of the watch stand-in (layout: src/standin.rs). `first FILE`: game on, hello, then world, textures and the first face set, in this order; prints sizes and the set's origin in game axes."""
+"""Checks a recording of the watch stand-in (layout: src/standin.rs). `first FILE`: game on, hello, then world, textures and the first face set, in this order; prints sizes and the set's origin in game axes.
+`walk FILE`: poses that move and turn, at least one with the look set by the game, and a far picture whose centre is above or below the horizon."""
 import struct
 import sys
 
@@ -42,5 +43,20 @@ def first(path):
     return "OK " + " ".join(f"{k}={v}" for k, v in sizes.items()) + f" records={count} origin={x},{y},{z}"
 
 
+def walk(path):
+    all_ = list(records(path))
+    poses = [(ms, body) for ms, kind, body in all_ if kind == TO_WATCH and body[32] == 4]
+    if not poses:
+        return "BAD no pose"
+    eyes = [tuple(struct.unpack_from("<i", body, at)[0] + struct.unpack_from("<H", body, at + 4)[0] / 65536 for at in (41, 47, 53)) for _, body in poses]
+    steps = [sum((a - b) ** 2 for a, b in zip(p, q)) ** 0.5 for p, q in zip(eyes, eyes[1:])]
+    looks = sum(1 for _, body in poses if body[59] & 8)
+    pitched = len({struct.unpack_from("<I", body, 33)[0] for _, kind, body in all_ if kind == TO_WATCH and body[32] == 6 and struct.unpack_from("<h", body, 39)[0]})
+    seconds = (all_[-1][0] - all_[0][0]) / 1000
+    walked = sum(s for s in steps if s < 1)
+    result = f"seconds={seconds:.1f} poses={len(poses)} walked={walked:.1f} look_set={looks} pitched_far={pitched}"
+    return ("OK " if walked > 5 and looks >= 1 and pitched >= 1 else "BAD ") + result
+
+
 if __name__ == "__main__":
-    print(first(sys.argv[2]))
+    print({"first": first, "walk": walk}[sys.argv[1]](sys.argv[2]))

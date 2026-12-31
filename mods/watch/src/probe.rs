@@ -4,6 +4,7 @@ use crate::input::{self, Move};
 use crate::{blocks, camera, link, standin, stats, world};
 use mod_api::{BlockBreakingState, ClientHost, ClientOption, ClientOptionValue, CrosshairTarget};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,10 +30,21 @@ struct Probe {
 }
 
 pub static CONTROL: OnceLock<PathBuf> = OnceLock::new();
+/// The gate breaks the list of actions once, to see its check fail.
+static LIST_OFF: AtomicBool = AtomicBool::new(false);
 static PROBE: Mutex<Probe> = Mutex::new(Probe { read: 0, picked: String::new(), breaking: String::new(), source: None, last: None, keep: false });
 
 fn probe() -> std::sync::MutexGuard<'static, Probe> {
     PROBE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `release off`: nothing lets go by itself.
+pub fn keeps() -> bool {
+    probe().keep
+}
+/// `list off`: `interact` acts, which the list does not allow yet.
+pub fn list_off() -> bool {
+    LIST_OFF.load(Relaxed)
 }
 
 fn changed(last: &mut String, what: &str, now: String) {
@@ -118,6 +130,7 @@ fn command(host: &mut dyn ClientHost, line: &str) {
         "save" => camera::save_next(rest.into()),
         // off switches the watchdog off, to show that the gate's check can fail
         "release" => probe().keep = rest != "on",
+        "list" => LIST_OFF.store(rest != "on", Relaxed),
         // YAW,PITCH in degrees from where the view is
         "turn" => {
             let to = pair(rest).zip(host.local_rotation());

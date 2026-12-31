@@ -262,6 +262,10 @@ impl Link {
 
     fn act(&mut self, host: &mut dyn ClientHost, act: Act) {
         if act == Act::Release {
+            #[cfg(watch_probe)]
+            if crate::probe::keeps() {
+                return;
+            }
             input::release(host);
             return;
         }
@@ -298,6 +302,8 @@ impl Link {
                     }
                     Phase::HoldMove if !self.idle_hold => input::buttons(host, true, false, Some(aim)),
                     Phase::HoldEnd => input::buttons(host, false, false, None),
+                    #[cfg(watch_probe)]
+                    Phase::Interact if crate::probe::list_off() => input::tap(host, aim),
                     // using a creature opens screens the watch cannot close yet
                     Phase::HoldMove | Phase::Interact => {}
                 }

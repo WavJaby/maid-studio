@@ -24,12 +24,13 @@ build(){
 
 # a line for the mod
 m(){ echo "$*" >> "$GAME/watch-probe.txt"; }
-said(){ grep -a "^\[watch\] $1" "$W/play1.log" 2>/dev/null; }
+# the running game's: PLAY names the start
+said(){ grep -a "^\[watch\] $1" "$W/play${PLAY:-1}.log" 2>/dev/null; }
 # waits for the $2nd (1) line of the mod starting with $1, at most $3 (30) seconds
 await(){
   local end=$(($(date +%s) + ${3:-30}))
   until [ "$(said "$1" | wc -l)" -ge "${2:-1}" ]; do
-    [ "$(date +%s)" -lt $end ] || fail "no '$1' line from the mod, see $W/play1.log"
+    [ "$(date +%s)" -lt $end ] || fail "no '$1' line from the mod, see $W/play${PLAY:-1}.log"
     sleep 0.3
   done
   said "$1" | tail -1

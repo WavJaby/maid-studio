@@ -33,6 +33,10 @@ pub struct Standin {
     refuse: Option<u16>,
     signed: bool,
     silent: bool,
+    /// The last `input` sent; after it, when the keys were let go and when the last message of the mod came, while silent.
+    input_at: Instant,
+    released: bool,
+    last_ms: u128,
     tick: u32,
     input: Input,
     session: u32,
@@ -40,6 +44,8 @@ pub struct Standin {
     shown: Option<(u32, u32, u32)>,
     set: u32,
     far: u32,
+    /// Set and far picture to take without a `shown`, once, and when that happened.
+    drop: [Option<Option<Instant>>; 2],
     rows: u32,
     hello_at: Instant,
     first: bool,
@@ -62,12 +68,16 @@ impl Standin {
             refuse,
             signed: false,
             silent: false,
+            input_at: now,
+            released: false,
+            last_ms: 0,
             tick: 0,
             input: Input::default(),
             session: 0,
             shown: None,
             set: 0,
             far: 0,
+            drop: [None; 2],
             rows: 0,
             hello_at: now,
             first: false,
@@ -105,7 +115,7 @@ impl Standin {
         (self.hello_at, self.first) = (Instant::now(), true);
     }
 
-    /// `walk F,L` `look YAW,PITCH` `keys jump sneak sprint` `tap|hold|move|end|interact YAW,PITCH` `silent on|off` `hello` `device on|off` `report LABEL` `close CODE`
+    /// `drop set|far` `walk F,L` `look YAW,PITCH` `keys jump sneak sprint` `tap|hold|move|end|interact YAW,PITCH` `silent on|off` `hello` `device on|off` `report LABEL` `close CODE`
     pub fn command(&mut self, line: &str) {
         let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
         let pair = || rest.split_once(',').and_then(|(a, b)| Some([a.parse().ok()?, b.parse().ok()?])).unwrap_or([0.0; 2]);
@@ -122,7 +132,11 @@ impl Standin {
             "walk" => self.input.walk = pair(),
             "look" => self.input.look = pair(),
             "keys" => (self.input.jump, self.input.sneak, self.input.sprint) = (rest.contains("jump"), rest.contains("sneak"), rest.contains("sprint")),
-            "silent" => self.silent = rest == "on",
+            "silent" => {
+                (self.silent, self.released, self.last_ms) = (rest == "on", false, 0);
+                say!("STANDIN silent {rest}");
+            }
+            "drop" => self.drop[usize::from(rest == "far")] = Some(None),
             "hello" => self.hello(),
             "device" => {
                 self.tell(&format!(r#"{{"type":"device","connected":{}}}"#, rest == "on"));
@@ -140,7 +154,8 @@ impl Standin {
                 let all: u64 = self.count.iter().map(|c| c.0).sum();
                 let [x, y, z] = self.eye;
                 say!(
-                    "STANDIN {rest} seconds={seconds:.1} bytes_per_s={:.0} world={} textures={} faces={} pose={} far={} sets={} poses={} eye={x:.2},{y:.2},{z:.2} look={:.1},{:.1}",
+                    "STANDIN {rest} seconds={seconds:.1} last_ms={} bytes_per_s={:.0} world={} textures={} faces={} pose={} far={} sets={} poses={} eye={x:.2},{y:.2},{z:.2} look={:.1},{:.1}",
+                    self.last_ms,
                     all as f64 / seconds,
                     of(wire::WORLD),
                     of(wire::TEXTURES),
@@ -159,9 +174,30 @@ impl Standin {
         }
     }
 
+    /// False for the one dropped; the next of its kind says how long the mod took.
+    fn swaps(&mut self, of: usize, id: u32) -> bool {
+        let name = ["set", "far"][of];
+        match self.drop[of] {
+            Some(None) => {
+                self.drop[of] = Some(Some(Instant::now()));
+                say!("STANDIN dropped {name} {id}");
+                return false;
+            }
+            Some(Some(at)) => {
+                self.drop[of] = None;
+                say!("STANDIN again {name} {id} after_ms={}", at.elapsed().as_millis());
+            }
+            None => {}
+        }
+        true
+    }
+
     fn got(&mut self, m: &[u8]) {
         let u32_at = |at: usize| u32::from_le_bytes([m[at], m[at + 1], m[at + 2], m[at + 3]]);
         let kind = m[32];
+        if self.silent {
+            self.last_ms = self.input_at.elapsed().as_millis();
+        }
         self.input.received = if kind == wire::WORLD { 0 } else { self.input.received } + m.len() as u32;
         let count = &mut self.count[usize::from(kind)];
         (count.0, count.1) = (count.0 + m.len() as u64, count.1 + 1);
@@ -171,8 +207,10 @@ impl Standin {
                 say!("STANDIN world session={}", self.session);
             }
             wire::FACES => {
-                self.set = u32_at(33);
-                self.shown = Some((self.tick + LAG, self.set, self.far));
+                if self.swaps(0, u32_at(33)) {
+                    self.set = u32_at(33);
+                    self.shown = Some((self.tick + LAG, self.set, self.far));
+                }
                 if std::mem::take(&mut self.first) {
                     say!("STANDIN first set after_ms={} bytes={}", self.hello_at.elapsed().as_millis(), self.input.received);
                     let _ = self.record.flush();
@@ -181,8 +219,11 @@ impl Standin {
             wire::FAR => {
                 self.rows += u32::from(m[43]) | u32::from(m[44]) << 8;
                 if self.rows == wire::FAR_SIDE as u32 {
-                    (self.far, self.rows) = (u32_at(33), 0);
-                    self.shown = Some((self.tick + LAG, self.set, self.far));
+                    self.rows = 0;
+                    if self.swaps(1, u32_at(33)) {
+                        self.far = u32_at(33);
+                        self.shown = Some((self.tick + LAG, self.set, self.far));
+                    }
                     say!("STANDIN far {}", self.far);
                 }
             }
@@ -239,11 +280,16 @@ impl Socket for Standin {
         if self.signed && !self.silent && self.session != 0 {
             self.input.seq += 1;
             let message = watch::input(&self.input);
+            self.input_at = Instant::now();
             self.answer(message);
             if let Some((_, set, far)) = self.shown.take_if(|s| s.0 <= self.tick) {
                 let message = watch::shown(self.session, set, far, 30);
                 self.answer(message);
             }
+        }
+        if self.silent && !self.released && crate::input::held() == 0 {
+            self.released = true;
+            say!("STANDIN released after_ms={}", self.input_at.elapsed().as_millis());
         }
         std::mem::take(&mut self.events)
     }

@@ -497,3 +497,56 @@ fn a_standing_players_set_counts_from_the_feet() {
         assert_eq!(watch_host::faces::origin(&pose), [-1, feet.floor() as i32, 3]);
     }
 }
+
+/// Sends until the last of `kind` left, the watch counting nothing.
+fn send_without_input(b: &mut Bench, ticks: u32) {
+    b.answers = false;
+    (0..ticks).for_each(|_| b.tick());
+    b.answers = true;
+}
+
+#[test]
+fn a_set_the_watch_counted_and_did_not_show_goes_again_as_a_new_one() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(1, 3));
+    // stalled: no time runs while the watch has not counted the last byte
+    send_without_input(&mut b, 80);
+    assert_eq!(b.kinds(), [1, 2, 3]);
+    let counted = b.now;
+    while b.kinds().len() == 3 {
+        b.tick();
+        assert!(b.now < counted + 2500);
+    }
+    assert_eq!(b.kinds(), [1, 2, 3, 3]);
+    assert!((counted + 2000..=counted + 2100).contains(&b.sent[3].0), "{:?}", b.sent);
+    b.session.receive(&watch::shown(42, 1, 0, 30), ms(b.now));
+    assert!(!b.session.wants_set(), "the old id is not the one in flight");
+    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
+    assert!(b.session.wants_set());
+    (0..60).for_each(|_| b.tick());
+    assert_eq!(b.kinds().len(), 4, "a shown set is not sent again");
+}
+
+#[test]
+fn a_far_picture_not_shown_is_due_again_and_the_other_id_ends_no_wait() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(1, 3));
+    (0..3).for_each(|_| b.tick());
+    b.session.receive(&watch::shown(42, 1, 0, 30), ms(b.now));
+    assert!(b.session.wants_far([0.0; 2], [0.0; 3], ms(b.now)));
+    b.session.put_far(42, [0.0; 2], [0.0; 3], &vec![0; wire::FAR_SIDE * wire::FAR_SIDE], ms(b.now));
+    b.session.put_set(42, &palette(), &set(0, 3));
+    (0..10).for_each(|_| b.tick());
+    let start = b.now;
+    // the set's swap repeats far 0: the far picture is still awaited
+    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
+    assert!(b.session.wants_set() && !b.session.wants_far([90.0, 0.0], [0.0; 3], ms(b.now + 3000)));
+    // and the set's id repeated is no new set
+    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
+    assert!(b.session.wants_set());
+    while !b.session.wants_far([0.0; 2], [0.0; 3], ms(b.now)) {
+        b.tick();
+        assert!(b.now < start + 2500, "a dropped far picture stays awaited");
+    }
+    assert!(b.now + 500 >= start + 2000);
+}

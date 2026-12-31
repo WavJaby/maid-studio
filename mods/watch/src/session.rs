@@ -17,6 +17,8 @@ const TEXTURES: usize = (PIECE - wire::HEADER - 1) / wire::TEXTURE;
 /// No `input` for this long releases every key; for this long ends the sending.
 pub const RELEASE: Duration = Duration::from_millis(500);
 pub const STOP: Duration = Duration::from_secs(5);
+/// A whole set or far picture the watch counted and did not show within this is dropped: the watch may do so, and waiting would stop us for good.
+pub const UNSHOWN: Duration = Duration::from_secs(2);
 /// Far pictures: least time between two, and what makes a new one due.
 const FAR_EVERY: Duration = Duration::from_secs(2);
 const FAR_TURN: f32 = 15.0;
@@ -32,6 +34,26 @@ pub enum Act {
     Touch { phase: Phase, ray: Look },
     /// Let go of everything.
     Release,
+}
+
+/// A set or a far picture that left whole and was not shown yet.
+#[derive(Clone, Copy)]
+struct Unshown {
+    /// Bytes since `world` with its last byte.
+    end: u32,
+    /// When the watch's count reached that: on a stalled link no time runs and nothing is added to the queue.
+    counted: Option<Duration>,
+}
+
+impl Unshown {
+    fn count(&mut self, received: u32, now: Duration) {
+        if received >= self.end {
+            self.counted.get_or_insert(now);
+        }
+    }
+    fn lost(wait: &Option<Self>, now: Duration) -> bool {
+        wait.and_then(|w| w.counted).is_some_and(|t| now.saturating_sub(t) >= UNSHOWN)
+    }
 }
 
 #[derive(Default)]
@@ -56,6 +78,10 @@ struct Running {
     set: VecDeque<Vec<u8>>,
     set_id: u32,
     shown_set: u32,
+    /// The `faces` sent last, to send again.
+    faces: Vec<u8>,
+    set_wait: Option<Unshown>,
+    far_wait: Option<Unshown>,
     pose: Option<Pose>,
     /// A look the watch still has to be told, and the one it has not repeated yet.
     tell: Option<Look>,
@@ -139,6 +165,9 @@ impl Session {
                 if input.received <= r.sent {
                     r.received = input.received;
                 }
+                for wait in [&mut r.set_wait, &mut r.far_wait].into_iter().flatten() {
+                    wait.count(r.received, now);
+                }
                 if r.asked.is_some_and(|asked| same(asked, input.look)) {
                     r.asked = None;
                 }
@@ -150,15 +179,34 @@ impl Session {
             FromWatch::Touch { .. } => {}
             FromWatch::Shown { session, set, far, .. } => {
                 if let Some(r) = self.running.as_mut().filter(|r| r.id == session) {
+                    // each swap of one repeats the other's last id: that ends no wait
                     (r.shown_set, r.shown_far) = (set, far);
+                    if set == r.set_id {
+                        r.set_wait = None;
+                    }
+                    if far == r.far.id {
+                        r.far_wait = None;
+                    }
                 }
             }
         }
     }
 
-    /// Silence.
+    /// Silence, and what the watch did not show.
     pub fn tick(&mut self, now: Duration) {
         let Some(r) = &mut self.running else { return };
+        // its textures are on the watch: the faces alone again, as a new set
+        if Unshown::lost(&r.set_wait, now) {
+            r.set_wait = None;
+            r.set_id += 1;
+            let mut faces = std::mem::take(&mut r.faces);
+            faces[wire::HEADER + 1..wire::HEADER + 5].copy_from_slice(&r.set_id.to_le_bytes());
+            r.set.push_back(faces);
+        }
+        // as never drawn: the next one is due at once
+        if Unshown::lost(&r.far_wait, now) {
+            (r.far_wait, r.far.at, r.shown_far) = (None, None, r.far.id);
+        }
         let silent = now.saturating_sub(r.last_input);
         if silent >= STOP {
             self.stop();
@@ -236,9 +284,15 @@ impl Session {
             if pose.is_some() {
                 (r.pose, r.tell) = (None, None);
             } else if from_set.is_some() {
-                r.set.pop_front();
+                let message = r.set.pop_front().unwrap_or_default();
+                if message[wire::HEADER] == wire::FACES {
+                    (r.faces, r.set_wait) = (message, Some(Unshown { end: r.sent + length, counted: None }));
+                }
             } else {
                 r.rows.pop_front();
+                if r.rows.is_empty() {
+                    r.far_wait = Some(Unshown { end: r.sent + length, counted: None });
+                }
             }
             r.sent += length;
             self.credit -= f64::from(length);
