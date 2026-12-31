@@ -1,8 +1,7 @@
-//! The mod side of the camera: pose, readback ring bookkeeping, JPEG encoder thread.
+//! The mod side of the camera: pose, readback ring bookkeeping, saving a picture on request (the proof; nothing is encoded otherwise).
 use crate::stats;
 use std::any::Any;
-use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Instant;
 
 pub const VIEW_ID: u64 = 0x77617463;
@@ -126,7 +125,6 @@ struct Picture {
     size: [u32; 2],
     stride: u32,
     kind: u8,
-    save: Option<String>,
 }
 
 pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8) {
@@ -135,41 +133,24 @@ pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8)
         (c.frame - shot.frame, c.save.take())
     };
     stats::arrived(shot.at.elapsed().as_secs_f64() * 1000.0, frames as f64);
-    if let Err(e) = encoder().try_send(Picture { data, size, stride, kind, save }) {
-        stats::encoder_busy();
-        let std::sync::mpsc::TrySendError::Full(p) = e else { return };
-        if p.save.is_some() {
-            camera().save = p.save;
-        }
+    if let Some(path) = save {
+        let picture = Picture { data, size, stride, kind };
+        std::thread::spawn(move || write(&picture, &path));
     }
 }
 
-fn encoder() -> &'static SyncSender<Picture> {
-    static ENCODER: OnceLock<SyncSender<Picture>> = OnceLock::new();
-    ENCODER.get_or_init(|| {
-        let (send, take) = sync_channel::<Picture>(1);
-        std::thread::spawn(move || {
-            let (mut rgb, mut jpeg) = (Vec::new(), Vec::new());
-            for p in take {
-                let start = Instant::now();
-                to_rgb(&p, &mut rgb);
-                jpeg.clear();
-                let [w, h] = p.size;
-                if let Err(e) = jpeg_encoder::Encoder::new(&mut jpeg, QUALITY).encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb) {
-                    say!("encode failed: {e}");
-                    continue;
-                }
-                stats::encoded(start.elapsed().as_secs_f64() * 1000.0, jpeg.len() as f64);
-                if let Some(path) = p.save {
-                    match std::fs::write(&path, &jpeg) {
-                        Ok(()) => say!("saved {path} {} bytes", jpeg.len()),
-                        Err(e) => say!("save failed {path}: {e}"),
-                    }
-                }
-            }
-        });
-        send
-    })
+fn write(p: &Picture, path: &str) {
+    let (mut rgb, mut jpeg) = (Vec::new(), Vec::new());
+    to_rgb(p, &mut rgb);
+    let [w, h] = p.size;
+    let written = jpeg_encoder::Encoder::new(&mut jpeg, QUALITY)
+        .encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| e.to_string())
+        .and_then(|()| std::fs::write(path, &jpeg).map_err(|e| e.to_string()));
+    match written {
+        Ok(()) => say!("saved {path} {} bytes", jpeg.len()),
+        Err(e) => say!("save failed {path}: {e}"),
+    }
 }
 
 /// The row-padded readback as packed RGB. Float light is clamped and sRGB-encoded (no tone curve).

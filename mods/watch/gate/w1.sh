@@ -79,7 +79,6 @@ m "blocks forest"; await "BLOCKS forest shape=cube" >/dev/null; said "BLOCKS for
 # forest: dark
 stand -160 80 0
 picture forest-dark
-measure dark
 # village houses (the templates, placed by command on a platform above the forest: an estimate of a village)
 run "tp @s -240 151 32 0 10"; settle 6
 run "fill -260 149 30 -220 149 70 minecraft:grass_block"
@@ -90,7 +89,6 @@ for at in "-256 40" "-244 42" "-232 40" "-258 54" "-244 56" "-230 54" "-252 63" 
 done
 run "tp @s -240 151 32 0 10"; settle 8
 picture village
-measure village
 m "blocks village"; await "BLOCKS village shape=cube" >/dev/null; said "BLOCKS village" | sed 's/^\[watch\] /note /'
 m "view off"
 
@@ -189,9 +187,6 @@ done
 r=$(said "CACHE ")
 verdict "$([ "$(echo "$r" | grep -c 'missed_by_all=0 ')" = 3 ] && echo 1)" "blocks hooks: by edits, away-and-back, changed-while-away: differ $(echo "$r" | col differ)not in the block hook $(echo "$r" | col not_in_block_hook)missed by block hook and chunk load $(echo "$r" | col missed_by_all)"
 rows cap60 | sed 's/^\[watch\] RESULT/GATE W1 PASS camera at 60 fps cap:/'
-for k in on1 dark village; do
-  r=$(said "RESULT $k "); verdict "$([ -n "$r" ] && echo 1)" "jpeg $k: median encode ms $(echo "$r" | col encode_ms)bytes $(echo "$r" | col jpeg_bytes)"
-done
 quit
 rm -rf "$GAME/saves/$WORLD"
 [ -z "$BAD" ] && exit 0 || exit 1

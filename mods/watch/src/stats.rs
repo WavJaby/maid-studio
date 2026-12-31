@@ -11,10 +11,7 @@ struct Window {
     frames: Vec<f64>,
     delay_ms: Vec<f64>,
     delay_frames: Vec<f64>,
-    encode_ms: Vec<f64>,
-    bytes: Vec<f64>,
     skipped: u32,
-    busy: u32,
 }
 
 static WINDOW: Mutex<Option<Window>> = Mutex::new(None);
@@ -37,19 +34,8 @@ pub fn arrived(ms: f64, frames: f64) {
     });
 }
 
-pub fn encoded(ms: f64, bytes: f64) {
-    with(|w| {
-        w.encode_ms.push(ms);
-        w.bytes.push(bytes);
-    });
-}
-
 pub fn skipped() {
     with(|w| w.skipped += 1);
-}
-
-pub fn encoder_busy() {
-    with(|w| w.busy += 1);
 }
 
 /// `median/p95/max`, `-` without a sample.
@@ -77,18 +63,14 @@ pub fn frame() {
     let Some(mut w) = slot.take() else { return };
     let mean = w.frames.iter().sum::<f64>() / w.frames.len().max(1) as f64;
     say!(
-        "RESULT {} frames={} fps={:.1} frame_ms_mean={mean:.3} frame_ms={} pictures_per_s={:.1} encoded_per_s={:.1} delay_ms={} delay_frames={} encode_ms={} jpeg_bytes={} skipped={} encoder_busy={}",
+        "RESULT {} frames={} fps={:.1} frame_ms_mean={mean:.3} frame_ms={} pictures_per_s={:.1} delay_ms={} delay_frames={} skipped={}",
         w.label,
         w.frames.len(),
         w.frames.len() as f64 / elapsed,
         spread(&mut w.frames),
         w.delay_ms.len() as f64 / elapsed,
-        w.encode_ms.len() as f64 / elapsed,
         spread(&mut w.delay_ms),
         spread(&mut w.delay_frames),
-        spread(&mut w.encode_ms),
-        spread(&mut w.bytes),
         w.skipped,
-        w.busy,
     );
 }
