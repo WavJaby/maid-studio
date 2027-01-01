@@ -122,9 +122,9 @@ verdict $broke "negative control: release rule off, the same silence leaves the 
 # a set and a face taken without a `shown`
 w drop set; w walk 1,0; line=$(await "STANDIN dropped set" 1 10); w walk 0,0; line=$(await "STANDIN again set" 1 10); ms=$(echo "$line" | field after_ms)
 verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a set not shown goes again as a new one after $ms ms"
-# the next round is due by the age of the last
-sleep 3; w drop far; line=$(await "STANDIN dropped far" 1 25); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
-verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a face not shown is given up and a new round follows after $ms ms"
+# a move of a block sends six faces; the last one dropped has none behind it, whose `shown` would pass over it
+sleep 3; w drop far 5; run "tp @s ~1 ~ ~"; line=$(await "STANDIN dropped far" 1 25); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
+verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a face not shown is given up and goes again after $ms ms"
 w look 0,0; sleep 3
 # bytes a second by type, standing and walking
 home; next "STANDIN x" "watch report x" >/dev/null; sleep 10; line=$(next "STANDIN stand-flat" "watch report stand-flat"); echo "note ${line#\[watch\] STANDIN }"
