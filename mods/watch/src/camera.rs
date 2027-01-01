@@ -133,7 +133,8 @@ pub fn begin_shot() -> Option<Shot> {
         return None;
     }
     c.in_flight += 1;
-    let face = c.cube.as_mut().filter(|cube| std::mem::take(&mut cube.asked)).map(|cube| {
+    let face = c.cube.as_mut().filter(|cube| cube.asked).map(|cube| {
+        cube.asked = false;
         cube.begun += 1;
         (cube.number, cube.begun - 1)
     });
