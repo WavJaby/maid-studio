@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use watch_host::candidates::{flips, leaf_states, missing, part};
 use watch_host::report::{Tally, World, timed};
-use watch_host::{ring_sweep, water};
+use watch_host::{colour, ring_sweep, water};
 use watch_host::faces::{self, Holed, LEAF_RADII, LIMIT, Leaves, SPARE, Seen, exposed, merge, origin, within};
 use watch_host::scene::{Pose, Scene};
 
@@ -248,6 +248,11 @@ fn main() {
         ("recut", _) => return water::recut(arg(1), arg(2), arg(3)),
         ("behind", _) => return water::behind(arg(1), arg(2), arg(3), args.get(4).map_or(1, |v| v.parse().expect("every"))),
         ("near", _) => return water::near(arg(1), arg(2), arg(3), arg(4)),
+        // W2d (colour.rs)
+        ("w2d-river", _) => return colour::river_step1(arg(1), arg(2)),
+        ("w2d-w2i", _) => return colour::w2i_step1(arg(1)),
+        ("w2d-diag", _) => return colour::diag(arg(1), arg(2), arg(3), arg(4)),
+        ("w2d-compare", _) => return colour::compare(arg(1), arg(2), arg(3), arg(4)),
         _ => {}
     }
     let w = World::read(&args[1]);

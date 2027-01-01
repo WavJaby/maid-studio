@@ -167,6 +167,15 @@ fn command(host: &mut dyn ClientHost, line: &str) {
             host.set_setting(link::MOD, link::REMOTE, if rest == "on" { "true" } else { "false" });
             say!("REMOTE {:?}", host.setting_bool(link::REMOTE));
         }
+        // `auto`, or the seconds
+        "lead" => {
+            let auto = rest == "auto";
+            host.set_setting(link::MOD, link::LEAD_AUTO, if auto { "true" } else { "false" });
+            if !auto {
+                host.set_setting(link::MOD, link::LEAD, rest);
+            }
+            say!("SETLEAD auto={:?} seconds={:?}", host.setting_bool(link::LEAD_AUTO), host.setting_f64(link::LEAD));
+        }
         // PATH [CLOSE CODE]: before the permission is on
         "standin" => {
             let (path, code) = rest.split_once(' ').unwrap_or((rest, ""));

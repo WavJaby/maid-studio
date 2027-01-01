@@ -304,5 +304,27 @@ def walk(path, thin=None):
     return ("OK " if walked > 5 and looks >= 1 and faces > 6 else "BAD ") + result
 
 
+def stop(path):
+    """At each stop of the walk (3 s and more without a level step after one): ms from the last step until the faces in view, and all six, on the
+    watch are of the eye the player ends at; `-` where not within 5 s."""
+    watch, look, poses = Watch(), (0.0, 0.0), []
+    for ms, kind, body in records(path):
+        watch.take(kind, body)
+        if kind == FROM_WATCH and body[32] == 129:
+            look = tuple(v / 64 for v in struct.unpack_from("<hh", body, 43))
+        if kind == TO_WATCH and body[32] == 4:
+            poses.append((ms, eye_at(body, 41), tuple(shares(*look)), {f: s[0] for f, s in watch.shown.items()}))
+    level = [apart(a[1][:2], b[1][:2]) for a, b in zip(poses, poses[1:])]
+    view, six = [], []
+    for i in range(1, len(poses) - 60):
+        if not (SAME < level[i - 1] <= 8 and all(step <= SAME for step in level[i : i + 60])):
+            continue
+        end = poses[i + 60][1]
+        for out, faces in ((view, None), (six, range(6))):
+            at = next((p[0] - poses[i][0] for p in poses[i : i + 100] if all(f in p[3] and apart(end, p[3][f]) <= SAME for f in (faces or p[2]))), None)
+            out.append("-" if at is None else str(at))
+    return f"OK stops={len(view)} view_ms={','.join(view)} six_ms={','.join(six)}"
+
+
 if __name__ == "__main__":
-    print({"first": first, "walk": walk, "cube": cube, "over": over, "follow": follow}[sys.argv[1]](*sys.argv[2:]))
+    print({"first": first, "walk": walk, "cube": cube, "over": over, "follow": follow, "stop": stop}[sys.argv[1]](*sys.argv[2:]))

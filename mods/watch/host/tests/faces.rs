@@ -405,3 +405,75 @@ fn the_limit_of_1500_holds_with_a_river_in_view_and_cuts_leaves_then_plants_firs
     assert!(cut.leaves < RADIUS, "far leaves turn solid first: {cut:?}");
     assert_eq!((cut.plants, cut.radius, cut.records), (0, RADIUS, 0), "only leaves needed to be cut here: {cut:?}");
 }
+
+#[test]
+fn fluid_faces_take_the_max_of_their_cell_and_the_cell_above_or_below() {
+    struct Map(std::collections::HashMap<[i32; 3], u8>, Region);
+    impl Paint for Map {
+        fn light(&self, cell: u32) -> u8 {
+            self.0.get(&self.1.position(cell as usize)).copied().unwrap_or(0)
+        }
+        fn tint(&self, _: u32, _: i32) -> u32 {
+            0x3f_76e4
+        }
+    }
+    // Floating water at [0, 0, 4] so top (side 1), north side (side 2) and bottom (side 0) are all open.
+    let (region, shapes, mut pose) = place(|p| if p == [0, 0, 4] { WATER } else { AIR });
+    pose.eye = [0.5, 0.5, 0.5];
+    let seen: Vec<Seen> = visible(&region, &shapes, &pose, &Holed::ALL)
+        .into_iter()
+        .filter(|s| region.position(s.cell as usize) == [0, 0, 4])
+        .collect();
+    let by_side = |side: u8| seen.iter().find(|s| s.face.side == side).copied().expect("fluid face");
+    let (top, side, bottom) = (by_side(1), by_side(2), by_side(0));
+
+    // Open sky: cell has sky 14 (0xe0), cell above has sky 15 (0xf0) -> top and side take max = 15 (level 0, not 1).
+    let open = Map([([0, 0, 4], 0xe0), ([0, 1, 4], 0xf0)].into(), region.clone());
+    assert_eq!(top.light(&open), 0xf0);
+    assert_eq!(side.light(&open), 0xf0);
+    let recs = merge(&region, &[top], [0; 3], 0, &open);
+    assert_eq!(recs[0].light, 0);
+
+    // Under a ceiling: cell has block light 12 (0x0c), cell above is dark (0x00) -> max keeps 0x0c.
+    let roof = Map([([0, 0, 4], 0x0c), ([0, 1, 4], 0x00)].into(), region.clone());
+    assert_eq!(top.light(&roof), 0x0c);
+    assert_eq!(side.light(&roof), 0x0c);
+
+    // Underside takes max(cell - UP, cell) per channel.
+    let under = Map([([0, 0, 4], 0x2a), ([0, -1, 4], 0xf4)].into(), region.clone());
+    assert_eq!(bottom.light(&under), 0xfa);
+
+    // Found::wants requests both cell and neighbour so Paints holds both cells.
+    let (lit, _) = watch_host::set::Found { seen, ms: 0.0 }.wants();
+    let want: HashSet<[i32; 3]> = lit.into_iter().map(|i| region.position(i as usize)).collect();
+    assert!(want.contains(&[0, 0, 4]) && want.contains(&[0, 1, 4]) && want.contains(&[0, -1, 4]));
+}
+
+#[test]
+fn palette_levels_round_to_nearest_rgb565_and_clamp_at_the_top() {
+    let palette = Palette::new([([0, 0, 0], 1), ([15, 7, 15], 1), ([255, 255, 255], 1)]);
+    let levels = palette.levels();
+    let at = |rgb: [u8; 3]| levels[0][palette.index(rgb) as usize];
+    // Top clamps to 31/63/31 (0xffff) with no overflow across channels.
+    assert_eq!(at([255, 255, 255]), 0xffff);
+    assert_eq!(at([0, 0, 0]), 0x0000);
+    // [15, 7, 15] rounds to (2, 2, 2) in 5/6/5 instead of truncating to (1, 1, 1).
+    assert_eq!(at([15, 7, 15]), (2 << 11) | (2 << 5) | 2);
+}
+
+#[test]
+fn palette_spread_tints_keeps_rare_hues_among_many_greens() {
+    let mut shapes = Shapes::new([0; 2]);
+    let sprites = sprites();
+    states().iter().for_each(|s| shapes.add(s, &sprites));
+    // 300 green tints plus lily pad (0x208030) and water (0x3f76e4): integer-sort stride used to skip water.
+    let mut tints: Vec<u32> = (0..300u32).map(|i| 0x55_743b + (i / 16) * 0x01_0000 + (i % 16) * 0x00_0100).collect();
+    tints.push(0x20_8030);
+    tints.push(0x3f_76e4);
+    let pal = watch_host::set::palette(&shapes, &sprites, &tints);
+    // Water sprite is 90 gray tinted by 0x3f76e4 -> [22, 41, 80].
+    let target = [22u8, 41, 80];
+    let got = pal.colours[pal.index(target) as usize];
+    let err: i32 = (0..3).map(|k| (i32::from(got[k]) - i32::from(target[k])).abs()).sum();
+    assert!(err <= 15, "water colour missed: target={target:?} got={got:?} L1_sum={err}");
+}

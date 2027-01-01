@@ -44,7 +44,7 @@ pub struct Paints {
 impl Found {
     /// The cells whose light and the (cell, tint index) pairs whose colour the set needs, each once.
     pub fn wants(&self) -> (Vec<u32>, Vec<(u32, i32)>) {
-        let mut lit: Vec<u32> = self.seen.iter().map(|s| s.lit).collect();
+        let mut lit: Vec<u32> = self.seen.iter().flat_map(|s| [s.lit, s.lit_also]).collect();
         let mut tinted: Vec<(u32, i32)> = self.seen.iter().filter_map(|s| Some((s.cell, s.face.tint?))).collect();
         lit.sort_unstable();
         lit.dedup();
@@ -114,13 +114,40 @@ pub fn finish(view: &View, found: Found, paint: &impl Paint, palette: &Palette, 
     Set { origin: faces::origin(&view.pose), records, textures, cut, seen, times }
 }
 
+/// Up to `cap` maximally-spread tints in RGB space so rare hues (water among many greens) are never skipped.
+fn spread_tints(tints: &[u32], cap: usize) -> Vec<u32> {
+    let mut all: Vec<u32> = tints.to_vec();
+    all.sort_unstable();
+    all.dedup();
+    if all.len() <= cap {
+        return all;
+    }
+    let rgb = |c: u32| [(c >> 16 & 255) as i32, (c >> 8 & 255) as i32, (c & 255) as i32];
+    let dist = |a: u32, b: u32| {
+        let (a, b) = (rgb(a), rgb(b));
+        let d = |i: usize| a[i] - b[i];
+        2 * d(0) * d(0) + 4 * d(1) * d(1) + 3 * d(2) * d(2)
+    };
+    let mut picked = vec![all[0]];
+    while picked.len() < cap {
+        let Some(&next) = all.iter().max_by_key(|&&c| picked.iter().map(|&p| dist(c, p)).min().unwrap_or(0)) else { break };
+        if picked.contains(&next) {
+            break;
+        }
+        picked.push(next);
+    }
+    picked
+}
+
 /// The session's palette: every block texture, those of the states around the player counted `NEARBY` times, in the colours given.
 pub fn palette(shapes: &Shapes, sprites: &[Sprite], tints: &[u32]) -> Palette {
     const NEARBY: u32 = 96;
+    const TINTS: usize = 8;
+    let picked = spread_tints(tints, TINTS);
     let texels = |s: &Sprite| s.rgba.chunks_exact(4).filter(|p| p[3] > 25).map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>();
     let mut all: Vec<([u8; 3], u32)> = sprites.iter().flat_map(texels).map(|c| (c, 1)).collect();
     for t in &shapes.templates {
-        let colours: &[u32] = if t.layers.iter().any(|l| l.tinted) { tints } else { &[0xff_ffff] };
+        let colours: &[u32] = if t.layers.iter().any(|l| l.tinted) { &picked } else { &[0xff_ffff] };
         for &tint in colours {
             all.extend(compose(t, sprites, Some(tint)).into_iter().flatten().map(|c| (c, NEARBY)));
         }
