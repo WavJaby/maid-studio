@@ -1,9 +1,9 @@
-"""`w2i_shift.py [--mode inf|box|lead|age] [--scene FILE.scene] [--leads 0,0.5,0.75,1.0] FILE.rec [OUT.csv]`:
+"""`w2i_shift.py [--mode inf|box|lead|age] [--scene FILE.scene] [--leads 0,0.2,0.35,0.5,0.75,1.0] FILE.rec [OUT.csv]`:
 how far the sky picture's things sit from where the blocks put them, over a recording of the watch stand-in, no game.
 Modes:
   inf  (default): sky at infinity at 24, 32, 48 blocks (W2i table).
   box:  both sky at infinity and the watch's own box projection (half side 48 around the picture's eye) at 24, 32, 48 blocks.
-  lead: predicted eye (eye + velocity * lead, none when standing, clipped before solid blocks in --scene) at 24 blocks with box48.
+  lead: predicted eye (eye + level velocity * lead, none when standing, clipped before solid blocks in --scene) at 24 blocks with box48.
   age:  picture-age breakdown (pose->far0, far0->farLast, farLast->shown, total) and 300 KB/s wire-send estimate.
 Default: read-only"""
 import argparse
@@ -215,6 +215,7 @@ def run_lead(path, scene_path, leads, out, cmd_line):
             g = record.eye_at(body, 41)
             poses.append((ms, (g[0], g[2], g[1]), look))
 
+    # level part only: a jump or a step up gives a height speed that is over before the picture shows, and carried on it doubles the error
     # 4-tick (200 ms) smoothed velocity, 0 when standing (last tick <= 0.05) or across a jump
     vel_by_pose = []
     for i, (ms, eye, _) in enumerate(poses):
@@ -226,7 +227,7 @@ def run_lead(path, scene_path, leads, out, cmd_line):
         if record.apart(eye, poses[i - 1][1]) <= 0.05 or dt <= 0:
             vel_by_pose.append((0.0, 0.0, 0.0))
         else:
-            vel_by_pose.append(((eye[0] - peye[0]) / dt, (eye[1] - peye[1]) / dt, (eye[2] - peye[2]) / dt))
+            vel_by_pose.append(((eye[0] - peye[0]) / dt, (eye[1] - peye[1]) / dt, 0.0))
 
     watch, look = record.Watch(), (0.0, 0.0)
     born_pred = {}
@@ -367,7 +368,7 @@ def main():
     p.add_argument("out", nargs="?")
     p.add_argument("--mode", choices=("inf", "box", "lead", "age"), default="inf")
     p.add_argument("--scene")
-    p.add_argument("--leads", default="0,0.5,0.75,1.0")
+    p.add_argument("--leads", default="0,0.2,0.35,0.5,0.75,1.0")
     args = p.parse_args()
     cmd_line = "python mods/watch/gate/w2i_shift.py " + " ".join(sys.argv[1:])
     if args.mode in ("inf", "box"):
