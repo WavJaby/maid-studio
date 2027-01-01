@@ -1,5 +1,5 @@
-//! W2m's host side over recorded walks and their dumps (gate/w2m.sh): `mark` puts water and stained glass into a recording, `behind` says why blended pixels
-//! have no face behind them, `near` what leaving the near blocks out of the sky picture changes on the pixels no face covers.
+//! W2m's host side over recorded walks and their dumps (gate/w2m.sh): `behind` says why blended pixels have no face behind them, `near` what
+//! leaving the near blocks out of the sky picture changes on the pixels no face covers, `fit` compares weights against the game's pictures.
 use std::collections::{HashMap, HashSet};
 use crate::candidates::{Kinds, part, part_of};
 use crate::draw::{Flat, Picture, draw_near};
@@ -7,98 +7,16 @@ use crate::faces::{self, Holed, LIMIT, Leaves, Material, Reach, Record, basis, e
 use crate::report::World;
 use crate::ring_sweep::{eye_of, records_of, write_rec};
 use crate::scene::{Pose, Scene, Sprite};
-use crate::textures::{HOLE, Rgb, Slots, compose};
+use crate::textures::{HOLE, compose};
 use crate::{set, wire};
 
 const TO_WATCH: u8 = 0;
 const FROM_WATCH: u8 = 1;
 
-/// The palette a `world` message carries, its brightest level.
-fn palette_of(body: &[u8]) -> Vec<Rgb> {
-    (0..256)
-        .map(|i| {
-            let c = u16::from_le_bytes([body[37 + 2 * i], body[38 + 2 * i]]);
-            [((c >> 11) << 3) as u8, ((c >> 5 & 63) << 2) as u8, ((c & 31) << 3) as u8]
-        })
-        .collect()
-}
-
-fn nearest(palette: &[Rgb], c: Rgb) -> u8 {
-    (1..256).min_by_key(|&i| (0..3).map(|k| (i32::from(palette[i][k]) - i32::from(c[k])).pow(2)).sum::<i32>()).expect("colour") as u8
-}
-
 /// A look of an `input`, game degrees.
 fn look_of(body: &[u8]) -> (f32, f32) {
     let at = |i: usize| f32::from(i16::from_le_bytes([body[i], body[i + 1]])) / 64.0;
     ((at(43) - 90.0 + 180.0).rem_euclid(360.0) - 180.0, -at(45))
-}
-
-/// `REC SCENE OUT`: the recording with each face set made again from the dump, water and stained glass marked (bit 0 of a record's `reserved`) and what
-/// lies behind them sent, within 1,500 records; textures follow the new sets. Poses and sky rounds stay as recorded.
-pub fn mark(input: &str, scene: &str, out: &str) {
-    let w = World::read(scene);
-    let kinds = &w.kinds;
-    let (mut made, mut slots, mut leaves) = (Vec::new(), Slots::default(), Leaves::default());
-    let (mut eye, mut look, mut palette) = (None, None, Vec::new());
-    let (mut counts, mut marked, mut kept) = (Vec::new(), Vec::new(), 0);
-    for (ms, kind, body) in records_of(input) {
-        if kind == FROM_WATCH && body[32] == wire::INPUT {
-            look = Some(look_of(&body));
-        }
-        if kind != TO_WATCH {
-            made.push((ms, kind, body));
-            continue;
-        }
-        match body[32] {
-            wire::WORLD => {
-                (palette, slots, leaves) = (palette_of(&body), Slots::default(), Leaves::default());
-                made.push((ms, kind, body));
-            }
-            // the new sets bring their own
-            wire::TEXTURES => {}
-            wire::FACES => {
-                let (Some(eye), Some((yaw, pitch))) = (eye, look) else {
-                    kept += 1;
-                    continue;
-                };
-                let pose = Pose { eye, yaw, pitch };
-                let place = part(&w.scene, eye);
-                let search = |holed: &crate::faces::Holed| kinds.seen_through(&place.region, &pose, holed);
-                let found = search(&leaves.holed(leaves.first()));
-                let (records, _) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
-                let assigned = slots.assign(records.iter().map(|r| r.material), |m: Material| {
-                    compose(&kinds.shapes.templates[m.template as usize], &w.scene.sprites, m.tint).map(|t| t.map_or(HOLE, |c| nearest(&palette, c)))
-                });
-                for chunk in assigned.new.chunks(31) {
-                    made.push((ms, TO_WATCH, wire::textures(chunk)));
-                }
-                let id = u32::from_le_bytes([body[33], body[34], body[35], body[36]]);
-                let mut message = wire::faces(id, origin(&pose), records.iter().map(|r| (*r, assigned.slots[&r.material])));
-                let mut water = 0;
-                for (r, bytes) in records.iter().zip(message[51..].chunks_exact_mut(12)) {
-                    bytes[11] = u8::from(kinds.blend.contains(&r.material.template));
-                    water += usize::from(bytes[11]);
-                }
-                counts.push(records.len());
-                marked.push(water);
-                made.push((ms, TO_WATCH, message));
-            }
-            kind_ => {
-                if kind_ == wire::POSE {
-                    eye = Some(eye_of(&body, 41));
-                }
-                made.push((ms, kind, body));
-            }
-        }
-    }
-    write_rec(out, &made);
-    let median = |v: &[usize]| {
-        let mut v = v.to_vec();
-        v.sort_unstable();
-        (v.get(v.len() / 2).copied().unwrap_or(0), v.first().copied().unwrap_or(0), v.last().copied().unwrap_or(0))
-    };
-    let (r, m) = (median(&counts), median(&marked));
-    println!("REC {out} sets={} dropped_before_a_pose={kept} records_median/least/most={}/{}/{} blend_marked={}/{}/{}", counts.len(), r.0, r.1, r.2, m.0, m.1, m.2);
 }
 
 const SIDE: usize = 240;
@@ -242,7 +160,7 @@ pub fn behind(input: &str, scene: &str, csv: &str, every: usize) {
         let pose = step.pose;
         let place = part(&w.scene, pose.eye);
         let zero = origin(&pose);
-        let search = |holed: &Holed| kinds.seen_through(&place.region, &pose, holed);
+        let search = |holed: &Holed| kinds.seen(&place.region, &pose, holed);
         let found = search(&leaves.holed(leaves.first()));
         let (set, _) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
         n += 1;
@@ -250,14 +168,12 @@ pub fn behind(input: &str, scene: &str, csv: &str, every: usize) {
             return;
         }
         let far = part_of(&w.scene, pose.eye, 52);
-        let uncut = merge(&place.region, &kinds.seen_through(&place.region, &pose, &Holed::ALL), zero, place.dark, &place);
-        let dry = kinds.dry(&place.region);
-        let truth24 = merge(&dry, &exposed(&dry, &kinds.shapes, &pose, &Holed::ALL), zero, place.dark, &place);
-        let dry_far = kinds.dry(&far.region);
-        let truth48 = merge(&dry_far, &exposed_within(&dry_far, &kinds.shapes, &pose, &Holed::ALL, FAR), zero, far.dark, &far);
+        let uncut = merge(&place.region, &kinds.seen(&place.region, &pose, &Holed::ALL), zero, place.dark, &place);
+        let truth24: Vec<Record> = merge(&place.region, &exposed(&place.region, &kinds.shapes, &pose, &Holed::ALL), zero, place.dark, &place).into_iter().filter(|r| r.blend == 0).collect();
+        let truth48: Vec<Record> = merge(&far.region, &exposed_within(&far.region, &kinds.shapes, &pose, &Holed::ALL, FAR), zero, far.dark, &far).into_iter().filter(|r| r.blend == 0).collect();
         let draw = |records: &[Record]| shot(&flats(kinds, &w.scene.sprites, records), zero, &pose, (SIDE, HALF), 0.0);
-        let (marked, plain): (Vec<Record>, Vec<Record>) = set.iter().partition(|r| kinds.blend.contains(&r.material.template));
-        let open: Vec<Record> = uncut.iter().filter(|r| !kinds.blend.contains(&r.material.template)).copied().collect();
+        let (marked, plain): (Vec<Record>, Vec<Record>) = set.iter().partition(|r| r.blend != 0);
+        let open: Vec<Record> = uncut.iter().filter(|r| r.blend == 0).copied().collect();
         let (front, back, open, t24, t48) = (draw(&marked), draw(&plain), draw(&open), draw(&truth24), draw(&truth48));
         let (mut blended, mut px, mut farther) = (0u64, [0u64; 4], 0u64);
         let mut records: [HashSet<u32>; 3] = Default::default();
@@ -580,11 +496,11 @@ pub fn fit(dir: &str, scene: &str, csv: &str) {
         let pose = Scene::read(&mut std::io::BufReader::new(std::fs::File::open(format!("{dir}/{name}.pose")).expect("pose"))).expect("pose dump").pose;
         let place = part(&w.scene, pose.eye);
         let zero = origin(&pose);
-        let search = |holed: &Holed| kinds.seen_through(&place.region, &pose, holed);
+        let search = |holed: &Holed| kinds.seen(&place.region, &pose, holed);
         let mut leaves = Leaves::default();
         let found = search(&leaves.holed(leaves.first()));
         let (records, _) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
-        let (marked, plain): (Vec<Record>, Vec<Record>) = records.iter().partition(|r| kinds.blend.contains(&r.material.template));
+        let (marked, plain): (Vec<Record>, Vec<Record>) = records.iter().partition(|r| r.blend != 0);
         let draw = |records: &[Record]| {
             let mut ids: HashMap<Material, usize> = HashMap::new();
             let mut textures = Vec::new();

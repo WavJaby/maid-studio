@@ -18,7 +18,7 @@ fn palette() -> Palette {
 /// `new` textures, `faces` records.
 fn set(new: usize, faces: usize) -> Set {
     let material = Material { template: 0, tint: None };
-    let record = Record { at: [16, 32, 48], direction: 5, holes: true, light: 2, width: 16, height: 240, material };
+    let record = Record { at: [16, 32, 48], direction: 5, holes: true, light: 2, width: 16, height: 240, material, blend: 0 };
     let textures = Assigned { slots: [(material, 9)].into(), new: (0..new).map(|i| (i as u8, [i as u8; 256])).collect(), short: 0 };
     Set { origin: [1, 2, 3], records: vec![record; faces], textures, cut: Cut::default(), seen: faces, times: Times::default() }
 }

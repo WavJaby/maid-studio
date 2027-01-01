@@ -107,6 +107,7 @@ pub struct Record {
     pub width: i32,
     pub height: i32,
     pub material: Material,
+    pub blend: u8,
 }
 
 impl Record {
@@ -119,7 +120,7 @@ impl Record {
         };
         let offset = (u.rem_euclid(CELL) | v.rem_euclid(CELL) << 4) as u8;
         let kind = self.direction | u8::from(self.holes) << 3 | self.light << 4;
-        [x[0], x[1], y[0], y[1], z[0], z[1], kind, self.width as u8, self.height as u8, slot, offset, 0]
+        [x[0], x[1], y[0], y[1], z[0], z[1], kind, self.width as u8, self.height as u8, slot, offset, self.blend]
     }
 }
 
@@ -272,7 +273,8 @@ impl<'a> Space<'a> {
                     return own as u8;
                 }
                 let p = region.position(i);
-                space.surface(p, above(p)).map_or(own, |(f, top)| if Some(f) == space.inside { own } else { own.max(top) }) as u8
+                // water is blended and hides nothing behind it; lava stays opaque
+                space.surface(p, above(p)).map_or(own, |(f, top)| if f == Fluid::Water || Some(f) == space.inside { own } else { own.max(top) }) as u8
             })
             .collect();
         space
@@ -592,8 +594,8 @@ pub fn origin(pose: &Pose) -> [i32; 3] {
     [x, y - 1.61, z].map(|v| v.floor() as i32)
 }
 
-/// The plane a face lies in and what keeps it from merging with another: side, depth, texture, light, holes; and its rectangle there. Both in 1/16 from `origin`.
-type Plane = (u8, i32, Material, u8, bool);
+/// The plane a face lies in and what keeps it from merging with another: side, depth, texture, light, holes, blend; and its rectangle there. Both in 1/16 from `origin`.
+type Plane = (u8, i32, Material, u8, bool, u8);
 fn lay(region: &Region, s: &Seen, origin: [i32; 3], curve: &[f32], paint: &impl Paint) -> (Plane, [i32; 4]) {
     let p = region.position(s.cell as usize);
     let from: [i32; 3] = std::array::from_fn(|i| (p[i] - origin[i]) * CELL);
@@ -602,21 +604,21 @@ fn lay(region: &Region, s: &Seen, origin: [i32; 3], curve: &[f32], paint: &impl 
     let light = curve[paint.light(s.lit) as usize].max(brightness(0, face.glow, 0));
     let material = Material { template: face.template, tint: face.tint.map(|t| coarse(paint.tint(s.cell, t))) };
     let rect = [from[a] + face.rect[0], from[b] + face.rect[1], from[a] + face.rect[2], from[b] + face.rect[3]];
-    ((face.side, from[axis(face.side)] + face.depth, material, level(face, light), face.holes), rect)
+    ((face.side, from[axis(face.side)] + face.depth, material, level(face, light), face.holes, face.blend), rect)
 }
 
 fn curve(dark: u8) -> Vec<f32> {
     (0..=255u8).map(|l| brightness(l >> 4, l & 15, dark)).collect()
 }
 
-fn record((side, depth, material, light, holes): Plane, r: [i32; 4]) -> Record {
+fn record((side, depth, material, light, holes, blend): Plane, r: [i32; 4]) -> Record {
     let at = match side {
         0 | 1 => [r[0], r[1], depth],
         4 | 5 => [depth, r[0], r[1]],
         _ => [r[0], depth, r[1]],
     };
     let direction = [4, 5, 2, 3, 0, 1, 6, 7][side as usize];
-    Record { at, direction, holes, light, width: r[2] - r[0], height: r[3] - r[1], material }
+    Record { at, direction, holes, light, width: r[2] - r[0], height: r[3] - r[1], material, blend }
 }
 
 /// Joins faces of one plane, texture, light and kind into records, `origin` being their zero.

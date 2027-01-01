@@ -1,7 +1,7 @@
 //! Finding and merging on small made-up places whose answer can be counted by hand.
-use watch_host::faces::{Holed, LEAF_RADII, Leaves, Limit, Paint, REACH, Record, Seen, merge, visible, within};
+use watch_host::faces::{Holed, LEAF_RADII, LIMIT, Leaves, Limit, Paint, RADIUS, REACH, Record, Seen, merge, visible, within};
 use watch_host::scene::{Pose, Quad, Region, Scene, Sprite, State};
-use watch_host::shapes::{FALLING, Model, RISING, Shapes};
+use watch_host::shapes::{BLEND_GLASS, BLEND_WATER, FALLING, Model, RISING, Shapes};
 use watch_host::textures::{HOLE, Palette, compose};
 use std::collections::HashSet;
 
@@ -39,6 +39,9 @@ const WATER: u16 = 5;
 const GLASS: u16 = 6;
 const CHEST: u16 = 7;
 const FLOWING: u16 = 8;
+const STAINED: u16 = 9;
+const STAINED_PANE: u16 = 10;
+const TINTED: u16 = 11;
 
 /// One without holes, one with a hole in its first pixel.
 fn sprites() -> Vec<Sprite> {
@@ -62,6 +65,9 @@ fn states() -> Vec<State> {
         state("minecraft:glass", cuboid([0.0; 3], [16.0; 3], false)),
         state("minecraft:chest[facing=north,type=single,waterlogged=false]", vec![]),
         state("minecraft:water[level=4]", vec![]),
+        state("minecraft:red_stained_glass", cuboid([0.0; 3], [16.0; 3], true)),
+        state("minecraft:blue_stained_glass_pane[east=false,north=false,south=false,waterlogged=false,west=false]", cuboid([7.0, 0.0, 7.0], [9.0, 16.0, 9.0], true)),
+        state("minecraft:tinted_glass", cuboid([0.0; 3], [16.0; 3], true)),
     ]
 }
 
@@ -290,4 +296,112 @@ fn a_dump_reads_back_as_written() {
     let mut bytes = Vec::new();
     scene.write(&mut bytes).unwrap();
     assert_eq!(Scene::read(&mut bytes.as_slice()).unwrap(), scene);
+}
+
+#[test]
+fn blend_marks_water_and_all_stained_glass_and_leaves_plain_and_tinted_zero() {
+    let (region, shapes, pose) = place(|p| match p {
+        [-2, -1, 4] => WATER,
+        [-1, 0, 4] => STAINED,
+        [0, 0, 4] => STAINED_PANE,
+        [1, 0, 4] => GLASS,
+        [2, 0, 4] => TINTED,
+        [_, -2, _] => STONE,
+        _ => AIR,
+    });
+    // plain glass stays cut-out (holes), tinted glass stays opaque (covers all 6, solid 16)
+    assert!(shapes.models[GLASS as usize].faces.iter().all(|f| f.holes && f.blend == 0));
+    assert!(shapes.models[TINTED as usize].covers == [true; 6] && shapes.models[TINTED as usize].solid == 16);
+    assert!(shapes.models[TINTED as usize].faces.iter().all(|f| !f.holes && f.blend == 0));
+    assert!(shapes.models[STAINED as usize].covers == [false; 6] && shapes.models[STAINED as usize].solid == 0 && shapes.models[STAINED as usize].merges);
+
+    let seen = visible(&region, &shapes, &pose, &Holed::ALL);
+    let blend_of = |cell: [i32; 3]| -> Vec<u8> {
+        let one: Vec<Seen> = seen.iter().copied().filter(|s| region.position(s.cell as usize) == cell).collect();
+        merge(&region, &one, [0; 3], 0, &Day).into_iter().map(|r| r.bytes(0)[11]).collect()
+    };
+    assert!(!blend_of([-2, -1, 4]).is_empty() && blend_of([-2, -1, 4]).iter().all(|&b| b == BLEND_WATER));
+    assert!(!blend_of([-1, 0, 4]).is_empty() && blend_of([-1, 0, 4]).iter().all(|&b| b == BLEND_GLASS));
+    assert!(!blend_of([0, 0, 4]).is_empty() && blend_of([0, 0, 4]).iter().all(|&b| b == BLEND_GLASS));
+    assert!(!blend_of([1, 0, 4]).is_empty() && blend_of([1, 0, 4]).iter().all(|&b| b == 0));
+    assert!(!blend_of([2, 0, 4]).is_empty() && blend_of([2, 0, 4]).iter().all(|&b| b == 0));
+
+    // all 16 colours of stained glass and pane get 3; plain glass pane gets 0
+    let mut all = Shapes::new([0; 2]);
+    let colours = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+    for c in colours {
+        for suffix in ["_stained_glass", "_stained_glass_pane"] {
+            let idx = all.models.len();
+            all.add(&State { name: format!("minecraft:{c}{suffix}"), quads: cuboid([0.0; 3], [16.0; 3], true) }, &sprites());
+            assert!(all.models[idx].faces.iter().all(|f| f.blend == BLEND_GLASS), "{c}{suffix}");
+        }
+    }
+    let plain_pane = all.models.len();
+    all.add(&State { name: "minecraft:glass_pane[north=true]".into(), quads: cuboid([7.0, 0.0, 0.0], [9.0, 16.0, 9.0], false) }, &sprites());
+    assert!(all.models[plain_pane].faces.iter().all(|f| f.blend == 0));
+}
+
+#[test]
+fn ground_under_water_and_wall_behind_stained_glass_are_seen_without_inner_water_faces() {
+    // 2-deep water pool over stone bed, stained glass wall (2 blocks thick) before stone wall, and a water face behind another water face
+    let (region, shapes, mut pose) = place(|[x, y, z]| match (x, y, z) {
+        (_, y, _) if y < -4 => STONE,
+        (x, y, z) if (-3..=3).contains(&x) && (-4..=-2).contains(&y) && (2..=7).contains(&z) => WATER,
+        (_, y, _) if y < -1 => STONE,
+        // water curtain at z=4, another water block behind it at z=7 (above the pool, not touching it)
+        (x, 0, 4) if (-1..=1).contains(&x) => WATER,
+        (0, 0, 7) => WATER,
+        // 2-thick stained glass at z=9..=10 before a stone wall at z=12
+        (x, y, z) if (-2..=2).contains(&x) && (0..=2).contains(&y) && (9..=10).contains(&z) => STAINED,
+        (x, y, 12) if (-2..=2).contains(&x) && (0..=2).contains(&y) => STONE,
+        _ => AIR,
+    });
+    pose.pitch = 20.0;
+    let seen = visible(&region, &shapes, &pose, &Holed::ALL);
+    // stone riverbed under water is seen
+    assert!(seen.iter().any(|s| region.position(s.cell as usize) == [0, -5, 4] && s.face.side == 1));
+    // stone wall behind stained glass is seen
+    assert!(seen.iter().any(|s| region.position(s.cell as usize) == [0, 1, 12] && s.face.side == 2));
+    // no faces between water cells (internal side or horizontal faces of the pool)
+    let inner_water = seen.iter().any(|s| {
+        let p = region.position(s.cell as usize);
+        region.cells[s.cell as usize] == WATER && (2..=7).contains(&p[2]) && (-4..=-2).contains(&p[1]) && (s.face.side != 1 || p[1] != -2)
+    });
+    assert!(!inner_water, "no internal faces between water cells");
+    // no face between adjacent stained glass of the same colour
+    assert!(seen.iter().all(|s| !(region.position(s.cell as usize) == [0, 1, 9] && s.face.side == 3)));
+    // water face behind another water surface is seen (prototype flaw avoided)
+    assert!(seen.iter().any(|s| region.position(s.cell as usize) == [0, 0, 7] && s.face.blend == BLEND_WATER));
+}
+
+#[test]
+fn the_limit_of_1500_holds_with_a_river_in_view_and_cuts_leaves_then_plants_first() {
+    // river channel in front, checkerboard of leaves and plants above so uncut records exceed 1,500
+    let (region, shapes, mut pose) = place(|[x, y, z]| {
+        if y < -3 {
+            STONE
+        } else if y < -1 && (-6..=6).contains(&x) && (2..=22).contains(&z) {
+            WATER
+        } else if y < -1 {
+            STONE
+        } else if y == -1 && (2..=22).contains(&z) && (x + z).rem_euclid(2) == 0 && x.abs() > 6 {
+            PLANT
+        } else if (2..=5).contains(&y) && (10..=22).contains(&z) && (-12..=12).contains(&x) && (x + y + z).rem_euclid(2) == 0 {
+            LEAVES
+        } else {
+            AIR
+        }
+    });
+    pose.pitch = 10.0;
+    let search = |h: &Holed| visible(&region, &shapes, &pose, h);
+    let open = search(&Holed::ALL);
+    let uncut = merge(&region, &open, [0; 3], 0, &Day);
+    assert!(uncut.len() > LIMIT, "test scene must exceed 1,500 uncut (got {})", uncut.len());
+    assert!(uncut.iter().any(|r| r.blend == BLEND_WATER), "river must be in view");
+    let mut leaves = Leaves::default();
+    let (records, cut) = within(&region, &shapes, open, search, &pose, 0, &Day, LIMIT, &mut leaves);
+    assert!(records.len() <= LIMIT);
+    // leaves turn solid first before plants, radius or records are cut
+    assert!(cut.leaves < RADIUS, "far leaves turn solid first: {cut:?}");
+    assert_eq!((cut.plants, cut.radius, cut.records), (0, RADIUS, 0), "only leaves needed to be cut here: {cut:?}");
 }

@@ -42,7 +42,7 @@ fn place(at: impl Fn([i32; 3]) -> u16) -> (Region, Kinds, Pose) {
     let mut shapes = Shapes::new([0; 2]);
     let quads = [vec![], cube(0), cube(1), vec![], cube(2)];
     NAMES.iter().zip(quads).for_each(|(name, quads)| shapes.add(&State { name: (*name).into(), quads }, &sprites()));
-    (region, Kinds::new(shapes, &NAMES), Pose { eye: [0.5; 3], yaw: 0.0, pitch: 0.0 })
+    (region, Kinds::new(shapes), Pose { eye: [0.5; 3], yaw: 0.0, pitch: 0.0 })
 }
 
 /// A wall of leaves at 4 and on to 12 behind the eye's look, ground to the side.
@@ -86,15 +86,14 @@ fn water_and_stained_glass_show_what_is_behind_them() {
         _ => AIR,
     });
     pose.pitch = 30.0;
-    let through = kinds.seen_through(&region, &pose, &Holed::ALL);
-    let today = kinds.seen(&region, &pose, &Holed::ALL);
-    let bed = |s: &[watch_host::faces::Seen]| s.iter().any(|s| region.position(s.cell as usize)[0] < 0 && region.cells[s.cell as usize] == STONE);
-    let wall = |s: &[watch_host::faces::Seen]| s.iter().any(|s| region.position(s.cell as usize)[2] == 8);
-    assert!(!bed(&today) && bed(&through));
-    assert!(!wall(&today) && wall(&through));
-    let records = merge(&region, &through, origin(&pose), 0, &Day);
-    assert!(kinds.blended(&records) > 0 && kinds.blended(&records) < records.len());
-    assert!(through.iter().any(|s| region.cells[s.cell as usize] == WATER && s.face.side == 1));
+    let seen = kinds.seen(&region, &pose, &Holed::ALL);
+    assert!(seen.iter().any(|s| region.position(s.cell as usize)[0] < 0 && region.cells[s.cell as usize] == STONE));
+    assert!(seen.iter().any(|s| region.position(s.cell as usize)[2] == 8));
+    let records = merge(&region, &seen, origin(&pose), 0, &Day);
+    assert!(records.iter().any(|r| r.blend == 1));
+    assert!(records.iter().any(|r| r.blend == 3));
+    assert!(records.iter().any(|r| r.blend == 0));
+    assert!(seen.iter().any(|s| region.cells[s.cell as usize] == WATER && s.face.side == 1));
 }
 
 #[test]

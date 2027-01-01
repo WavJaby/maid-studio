@@ -14,8 +14,7 @@ impl World {
         let scene = Scene::read(&mut std::io::BufReader::new(std::fs::File::open(path).expect("dump"))).expect("scene dump");
         let mut shapes = Shapes::new(scene.fluids);
         scene.states.iter().for_each(|s| shapes.add(s, &scene.sprites));
-        let names: Vec<&str> = scene.states.iter().map(|s| s.name.as_str()).collect();
-        let kinds = Kinds::new(shapes, &names);
+        let kinds = Kinds::new(shapes);
         println!("note {path}: cells={} unknown={} states={}", scene.region.cells.len(), unknown(&scene.region), scene.states.len());
         Self { scene, kinds }
     }

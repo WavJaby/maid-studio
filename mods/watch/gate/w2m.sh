@@ -18,10 +18,25 @@ host_build(){ (cd "$MOD/host" && CARGO_TARGET_DIR="$(win "$ROOT/target/watch-hos
 
 sweep(){
   [ -s "$W/river.scene" ] && [ -s "$W/river.rec" ] || fail "no dump or recording in $W, run W2M_STEP=river"
-  host_build
-  "$EXE" mark "$(win "$W/river.rec")" "$(win "$W/river.scene")" "$(win "$W/river-blend-sky.rec")" > "$W/mark.txt" 2> "$W/sweep.log" || fail "mark, see $W/sweep.log"
-  sed 's/^/note /' "$W/mark.txt"
-  verdict "$(grep -q '^REC .*blend_marked' "$W/mark.txt" && echo 1)" "recording marked: $(grep -o 'sets=.*' "$W/mark.txt")"
+  local summary
+  summary=$(python -I -c '
+import struct, sys
+sys.path.insert(0, sys.argv[1])
+import record
+sets = []; water = []; glass = []
+for _, kind, body in record.records(sys.argv[2]):
+    if kind == record.TO_WATCH and body[32] == 3:
+        n = struct.unpack_from("<H", body, 49)[0]
+        sets.append(n)
+        w = sum(1 for i in range(n) if body[51 + i * 12 + 11] == 1)
+        g = sum(1 for i in range(n) if body[51 + i * 12 + 11] == 3)
+        water.append(w); glass.append(g)
+sets.sort(); water.sort(); glass.sort()
+s = lambda v: f"{v[len(v)//2]}/{v[0]}/{v[-1]}" if v else "0/0/0"
+print(f"sets={len(sets)} records_median/least/most={s(sets)} water={s(water)} glass={s(glass)}")
+' "$(win "$MOD/gate")" "$(win "$W/river.rec")" | tr -d '\r')
+  echo "note REC $W/river.rec $summary"
+  verdict "$(echo "$summary" | grep -q 'sets=[1-9]' && ! echo "$summary" | grep -q 'water=0/0/0' && echo 1)" "recording marked by mod: $summary"
 }
 [ "$STEP" != sweep ] || { sweep; [ -z "$BAD" ] && exit 0 || exit 1; }
 

@@ -730,7 +730,7 @@ pub fn river(scene: &str, out: &str) {
         let ms = 100 + 500 * n as u32;
         let place = part(&w.scene, pose.eye);
         let zero = origin(pose);
-        let search = |holed: &Holed| kinds.seen_through(&place.region, pose, holed);
+        let search = |holed: &Holed| kinds.seen(&place.region, pose, holed);
         let found = search(&leaves.holed(leaves.first()));
         let (records, _) = within(&place.region, &kinds.shapes, found, search, pose, place.dark, &place, LIMIT, &mut leaves);
         let assigned = slots.assign(records.iter().map(|r| r.material), |m: Material| {
@@ -744,12 +744,8 @@ pub fn river(scene: &str, out: &str) {
         for chunk in assigned.new.chunks(31) {
             made.push((ms, TO_WATCH, wire::textures(chunk)));
         }
-        let mut message = wire::faces(n as u32 + 1, zero, records.iter().map(|r| (*r, assigned.slots[&r.material])));
-        let mut water = 0;
-        for (r, bytes) in records.iter().zip(message[51..].chunks_exact_mut(12)) {
-            bytes[11] = u8::from(kinds.blend.contains(&r.material.template));
-            water += usize::from(bytes[11]);
-        }
+        let message = wire::faces(n as u32 + 1, zero, records.iter().map(|r| (*r, assigned.slots[&r.material])));
+        let water = records.iter().filter(|r| r.blend != 0).count();
         counts.push(records.len());
         marked.push(water);
         made.push((ms, TO_WATCH, message));

@@ -11,6 +11,9 @@ pub const RISING: u8 = 6;
 pub const FALLING: u8 = 7;
 /// A source block's surface: 8/9 of a block.
 const SOURCE: i32 = 14;
+/// Blend mark in a record's `reserved` byte (byte 11): 0 opaque/cut-out, 1 water, 3 stained glass.
+pub const BLEND_WATER: u8 = 1;
+pub const BLEND_GLASS: u8 = 3;
 
 pub fn axis(side: u8) -> usize {
     [1, 1, 2, 2, 0, 0, 2, 2][side as usize]
@@ -60,6 +63,7 @@ pub struct Face {
     pub filled: u32,
     pub tint: Option<i32>,
     pub holes: bool,
+    pub blend: u8,
     pub glow: u8,
     pub shade: bool,
 }
@@ -117,6 +121,7 @@ impl Shapes {
 
     pub fn add(&mut self, state: &State, sprites: &[Sprite]) {
         let block = state.name.split('[').next().unwrap_or_default();
+        let blend = if block.ends_with("stained_glass") || block.ends_with("stained_glass_pane") { BLEND_GLASS } else { 0 };
         let mut model = Model { leaves: block.ends_with("leaves"), fluid: fluid(&state.name), ..Model::default() };
         // quads that round to the same place are layers of one face
         let mut stacks: Vec<(Face, Vec<Layer>)> = Vec::new();
@@ -145,6 +150,7 @@ impl Shapes {
             let texels = compose(&plain, sprites, None);
             let [a0, b0, a1, b1] = face.rect;
             face.holes = (b0..b1).any(|b| (a0..a1).any(|a| texels[(a.rem_euclid(CELL) + b.rem_euclid(CELL) * CELL) as usize].is_none()));
+            face.blend = blend;
             face.filled = self.template(Template { filled: model.leaves, ..plain.clone() });
             face.template = self.template(plain);
             model.faces.push(face);
@@ -156,7 +162,7 @@ impl Shapes {
         }
         let whole = |f: &Face| f.rect == [0, 0, CELL, CELL];
         for side in 0..6 {
-            model.covers[side as usize] = model.faces.iter().any(|f| f.side == side && f.flush && !f.holes && whole(f));
+            model.covers[side as usize] = model.faces.iter().any(|f| f.side == side && f.flush && !f.holes && f.blend == 0 && whole(f));
         }
         model.solid = solid(&model);
         model.plant = !model.faces.is_empty() && model.faces.iter().all(|f| f.side >= RISING);
@@ -179,6 +185,7 @@ impl Shapes {
             filled: template,
             tint: (fluid == Fluid::Water).then_some(WATER_TINT),
             holes: false,
+            blend: if fluid == Fluid::Water { BLEND_WATER } else { 0 },
             glow: if fluid == Fluid::Lava { 15 } else { 0 },
             shade: true,
         }
@@ -215,7 +222,7 @@ fn cuboid(side: u8, from: [i32; 3], to: [i32; 3], template: u32) -> Face {
     let [a, b] = plane_axes(side);
     let depth = if side % 2 == 1 { to } else { from }[axis(side)];
     let flush = depth == CELL * i32::from(side % 2 == 1);
-    Face { side, rect: [from[a], from[b], to[a], to[b]], depth, flush, template, filled: template, tint: None, holes: false, glow: 0, shade: true }
+    Face { side, rect: [from[a], from[b], to[a], to[b]], depth, flush, template, filled: template, tint: None, holes: false, blend: 0, glow: 0, shade: true }
 }
 
 /// How high the cell is filled with something no look passes, from its bottom: a whole cube 16, a bottom slab 8.
@@ -223,9 +230,9 @@ fn solid(model: &Model) -> i32 {
     if !model.covers[0] {
         return 0;
     }
-    let tops = model.faces.iter().filter(|f| f.side == 1 && !f.holes && f.rect == [0, 0, CELL, CELL]);
+    let tops = model.faces.iter().filter(|f| f.side == 1 && !f.holes && f.blend == 0 && f.rect == [0, 0, CELL, CELL]);
     let Some(top) = tops.map(|f| f.depth).max() else { return 0 };
-    let walled = (2..6).all(|side| model.faces.iter().any(|f| f.side == side && f.flush && !f.holes && f.rect[0] == 0 && f.rect[1] == 0 && f.rect[2] == CELL && f.rect[3] >= top));
+    let walled = (2..6).all(|side| model.faces.iter().any(|f| f.side == side && f.flush && !f.holes && f.blend == 0 && f.rect[0] == 0 && f.rect[1] == 0 && f.rect[2] == CELL && f.rect[3] >= top));
     if walled { top.clamp(0, CELL) } else { 0 }
 }
 
@@ -282,6 +289,7 @@ fn place(quad: &Quad) -> Option<(Face, Layer)> {
         filled: 0,
         tint: (quad.tint >= 0).then_some(quad.tint),
         holes: false,
+        blend: 0,
         glow: quad.glow,
         shade: quad.shade && side < RISING,
     };
