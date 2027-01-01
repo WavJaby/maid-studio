@@ -271,7 +271,8 @@ def cube(path, out, broken=None):
         if watch.take(kind, body) and len(watch.shown) == 6 and all(apart(watch.shown[0][0], watch.shown[f][0]) <= SAME for f in range(6)):
             six = {f: watch.shown[f][1] for f in range(6)}
         if kind == TO_WATCH and body[32] == 6:
-            times.setdefault(body[38], [ms, ms])[1] = ms
+            # by round number and eye point: the number wraps at 256
+            times.setdefault((body[38], body[40:58]), [ms, ms])[1] = ms
     if not six:
         return "BAD never six faces of one eye point"
     images = {f: Image.open(io.BytesIO(j)).convert("RGB") for f, j in six.items()}

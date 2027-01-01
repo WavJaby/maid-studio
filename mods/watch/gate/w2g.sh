@@ -21,8 +21,9 @@ next(){ local n; n=$(said "$1" | wc -l); m "$2"; await "$1" $((n + 1)) "${3:-30}
 w(){ m "watch $*"; }
 # rounds on the stand-in's screen of number $1 seen so far, over all sessions of this run
 rounds_said(){ said "STANDIN face=.* rounds=$1 " | wc -l; }
-# a session recorded to $1.rec until its first cube is whole
-session(){ local n; n=$(rounds_said 1); standin "$1"; next "STANDIN first set" "remote on" 60 >/dev/null; await "STANDIN face=.* rounds=1 " $((n + 1)) 60 >/dev/null; }
+# a session recorded to $1.rec until its first cube is whole: FIRST rounds, six where every round is one face
+FIRST=1
+session(){ local n; n=$(rounds_said $FIRST); standin "$1"; next "STANDIN first set" "remote on" 60 >/dev/null; await "STANDIN face=.* rounds=$FIRST " $((n + 1)) 60 >/dev/null; }
 over(){ next "STANDIN closed" "remote off" >/dev/null; }
 # the faces of the last $1 taken, in the order taken
 order_of(){ said "STANDIN face=" | tail -"$1" | sed 's/.* face=\([0-9]\).*/\1/' | tr '\n' ' '; }
@@ -49,7 +50,7 @@ leg(){
 }
 
 # which rule of the cube and how many faces a second: $1 single faces on|off, $2 faces a second
-rule(){ m "single $1"; m "cube_rate $2"; sleep 1; }
+rule(){ m "single $1"; m "cube_rate $2"; if [ "$1" = on ]; then FIRST=6; else FIRST=1; fi; sleep 1; }
 # --- 45 s of walking at the forest edge with jumps, three headings, turns while walking, a stop; recorded to $1.rec, the numbers in F_$1
 walked(){
   local name=$1 line lost
@@ -115,7 +116,8 @@ p95=$(echo "$line" | field lag_p95); ref=$p95
 verdict "$(le "$p95" 6 && echo 1)" "single faces on one leg at 45 degrees: lag p95 $p95"
 broken need
 verdict "$(! le "$(echo "$line" | field lag_p95)" 6 && echo 1)" "negative control: the order of the look instead of need, lag p95 $(echo "$line" | field lag_p95) (with it $ref)"
-broken standing
+# without the standing rule six faces never come
+FIRST=1; broken standing; FIRST=6
 verdict "$([ "$SCREEN_ONE" != 1 ] && echo 1)" "negative control: standing rule off with single faces, after the stop $SCREEN"
 # a move of 1 block, looked at within the second before the eye counts as standing; game yaw 0 = face 1 in view
 step(){
