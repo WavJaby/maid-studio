@@ -21,6 +21,8 @@ pub const STOP: Duration = Duration::from_secs(5);
 pub const UNSHOWN: Duration = Duration::from_secs(2);
 /// A face in view is due this far from the eye point it was seen from, and every face once one is this old. Never for a turn alone.
 pub const CUBE_WALK: f64 = 2.0;
+/// Single faces: one is due this far from its own eye point, and goes as soon as a slot and the faces a second allow; no interval.
+pub const CUBE_STEP: f64 = 0.25;
 pub const CUBE_AGE: Duration = Duration::from_secs(15);
 /// An eye that moved no farther for `STILL` stands, and an eye point within this is the present one: under half a pixel of the watch at the 24 blocks where the sets end.
 pub const SAME_EYE: f64 = 0.05;
@@ -90,25 +92,34 @@ pub fn order([yaw, pitch]: Look) -> [usize; CUBE] {
     if pitch < -45.0 { [4, front, right, left, back, 5] } else { [front, right, left, 4, back, 5] }
 }
 
-/// The faces (bit each) the watch's view touches at this look or a turn of `VIEW_TURN` from it: rays over its plane, each to the face of its largest part.
-pub fn in_view([yaw, pitch]: Look) -> u8 {
+/// Of 81 rays over the watch's view at this look, turned by `turn` of yaw, the number ending on each face (the face of the ray's largest part).
+fn rays([yaw, pitch]: Look, turn: f32) -> [u8; CUBE] {
     let (sp, cp) = (-pitch).to_radians().sin_cos();
+    let (sy, cy) = (yaw + 90.0 + turn).to_radians().sin_cos();
     let reach = VIEW_HALF.to_radians().tan();
-    let mut mask = 0;
-    for turn in [-VIEW_TURN, 0.0, VIEW_TURN] {
-        let (sy, cy) = (yaw + 90.0 + turn).to_radians().sin_cos();
-        // ahead, right, up in the wire's axes: x = wire yaw 0, y = wire yaw 90, z up
-        let (ahead, right, up) = ([cp * cy, cp * sy, sp], [-sy, cy, 0.0], [-sp * cy, -sp * sy, cp]);
-        for i in -4i8..=4 {
-            for j in -4i8..=4 {
-                let (a, b) = (reach * f32::from(i) / 4.0, reach * f32::from(j) / 4.0);
-                let [x, y, z]: [f32; 3] = std::array::from_fn(|k| ahead[k] + a * right[k] + b * up[k]);
-                let face = if z.abs() > x.abs().max(y.abs()) { if z > 0.0 { 4 } else { 5 } } else if x.abs() >= y.abs() { if x > 0.0 { 0 } else { 2 } } else if y > 0.0 { 1 } else { 3 };
-                mask |= 1 << face;
-            }
+    // ahead, right, up in the wire's axes: x = wire yaw 0, y = wire yaw 90, z up
+    let (ahead, right, up) = ([cp * cy, cp * sy, sp], [-sy, cy, 0.0], [-sp * cy, -sp * sy, cp]);
+    let mut hits = [0; CUBE];
+    for i in -4i8..=4 {
+        for j in -4i8..=4 {
+            let (a, b) = (reach * f32::from(i) / 4.0, reach * f32::from(j) / 4.0);
+            let [x, y, z]: [f32; 3] = std::array::from_fn(|k| ahead[k] + a * right[k] + b * up[k]);
+            let face = if z.abs() > x.abs().max(y.abs()) { if z > 0.0 { 4 } else { 5 } } else if x.abs() >= y.abs() { if x > 0.0 { 0 } else { 2 } } else if y > 0.0 { 1 } else { 3 };
+            hits[face] += 1;
         }
     }
-    mask
+    hits
+}
+
+/// Each face's share of the watch's view at this look, in rays. A face only a turn of `VIEW_TURN` reaches counts as one ray: little, not nothing.
+pub fn shares(look: Look) -> [u8; CUBE] {
+    let [left, now, right] = [-VIEW_TURN, 0.0, VIEW_TURN].map(|turn| rays(look, turn));
+    std::array::from_fn(|f| if now[f] > 0 { now[f] } else { u8::from(left[f] > 0 || right[f] > 0) })
+}
+
+/// The faces (bit each) the watch's view touches at this look or a turn of `VIEW_TURN` from it.
+pub fn in_view(look: Look) -> u8 {
+    shares(look).iter().enumerate().fold(0, |mask, (f, &share)| mask | u8::from(share > 0) << f)
 }
 
 fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -125,6 +136,9 @@ struct Tally {
     last_set: Option<Duration>,
     rounds: Vec<f64>,
     cube_faces: usize,
+    /// Client ticks a face was due, and of those the ones it could not be captured in, by what held it: a set or face still leaving, the window, the slots, the faces a second.
+    due: u32,
+    held: [u32; 4],
 }
 
 impl Tally {
@@ -136,7 +150,7 @@ impl Tally {
         }
         let [_, world, textures, faces, pose, _, far, _] = self.bytes;
         format!(
-            "SESSION sets={} faces={} solid_sets={} bytes world={world} textures={textures} faces={faces} pose={pose} far={far} ms_between_sets={} cube_faces={} rounds={} seconds_a_round={}",
+            "SESSION sets={} faces={} solid_sets={} bytes world={world} textures={textures} faces={faces} pose={pose} far={far} ms_between_sets={} cube_faces={} rounds={} seconds_a_round={} due_ticks={} held_queue/window/slots/rate={}/{}/{}/{}",
             self.faces.len(),
             spread(&mut self.faces),
             self.solid,
@@ -144,6 +158,11 @@ impl Tally {
             self.cube_faces,
             self.rounds.len(),
             spread(&mut self.rounds),
+            self.due,
+            self.held[0],
+            self.held[1],
+            self.held[2],
+            self.held[3],
         )
     }
 }
@@ -255,8 +274,8 @@ impl Running {
         }
     }
 
-    /// The faces to capture now from `eye`, if a round of them could start to leave.
-    fn due(&mut self, eye: [f64; 3], now: Duration, rate: u8, broken: &str) -> Option<u8> {
+    /// The faces to capture now from `eye`, if a round of them could start to leave. Only the choice of faces differs by `single`.
+    fn due(&mut self, eye: [f64; 3], now: Duration, rate: u8, single: bool, broken: &str) -> Option<u8> {
         match self.moved {
             None => self.moved = Some((eye, None)),
             Some((at, _)) if apart(at, eye) > SAME_EYE => self.moved = Some((eye, Some(now))),
@@ -264,26 +283,64 @@ impl Running {
         }
         let standing = broken != "standing" && self.moved.is_some_and(|m| m.1.is_none_or(|t| now.saturating_sub(t) >= STILL));
         let started = self.started_lately(now);
-        // the first set goes first, and so does every other; a round is never captured behind one still waiting
-        let busy = self.set_id == 0 || self.quiet || !self.set.is_empty() || !self.pieces.is_empty() || self.sent - self.received >= WINDOW;
-        if busy || self.unnamed.len() >= slots(broken) || self.rounds.iter().any(|r| !r.waiting.is_empty()) || (broken == "refresh" && self.next_round > 0) {
+        // the first set goes first, and so does every other
+        if self.set_id == 0 || self.quiet || (broken == "refresh" && self.next_round > 0) {
             return None;
         }
         let faces: [Option<([f64; 3], Duration)>; CUBE] = std::array::from_fn(|f| self.expected(f));
+        let mask = if single { self.neediest(&faces, eye, now, standing, broken) } else { self.in_rounds(&faces, eye, now, standing) };
+        if mask == 0 {
+            return None;
+        }
+        // a round is never captured behind one still waiting, and the whole of it starts within this second
+        let held = [
+            !self.set.is_empty() || !self.pieces.is_empty() || self.rounds.iter().any(|r| !r.waiting.is_empty()),
+            self.sent - self.received >= WINDOW,
+            self.unnamed.len() >= slots(broken),
+            usize::from(rate).saturating_sub(started) < (mask.count_ones() as usize).min(usize::from(rate)),
+        ];
+        self.tally.due += 1;
+        for (count, held) in self.tally.held.iter_mut().zip(held) {
+            *count += u32::from(held);
+        }
+        (!held.contains(&true)).then_some(mask)
+    }
+
+    /// Rounds: all faces in view once one is `CUBE_WALK` off; standing all that are not of the present eye; all six once one is `CUBE_AGE` old.
+    fn in_rounds(&self, faces: &[Option<([f64; 3], Duration)>; CUBE], eye: [f64; 3], now: Duration, standing: bool) -> u8 {
         let stale = |f: usize, by: f64| faces[f].is_none_or(|(at, _)| apart(at, eye) >= by);
         let bits = |wanted: &dyn Fn(usize) -> bool| (0..CUBE).filter(|&f| wanted(f)).fold(0u8, |m, f| m | 1 << f);
-        let mask = if faces.iter().flatten().any(|(_, at)| now.saturating_sub(*at) >= CUBE_AGE) {
+        if faces.iter().flatten().any(|(_, at)| now.saturating_sub(*at) >= CUBE_AGE) {
             bits(&|_| true)
         } else if standing {
             bits(&|f| stale(f, SAME_EYE))
         } else {
             let view = in_view(self.look);
-            let in_view = |f: usize| view & 1 << f != 0;
-            if (0..CUBE).any(|f| in_view(f) && stale(f, CUBE_WALK)) { view } else { 0 }
-        };
-        // the whole round starts within this second, or it is captured later
-        let room = usize::from(rate).saturating_sub(started);
-        (mask != 0 && room >= (mask.count_ones() as usize).min(usize::from(rate))).then_some(mask)
+            if (0..CUBE).any(|f| view & 1 << f != 0 && stale(f, CUBE_WALK)) { view } else { 0 }
+        }
+    }
+
+    /// Single faces: of the faces due (in view and `CUBE_STEP` off; standing any not of the present eye; any `CUBE_AGE` old) one.
+    /// First a face in view the watch has not, then an old one (else walking starves those out of view), then the largest distance x share of view; ties in `order`.
+    fn neediest(&self, faces: &[Option<([f64; 3], Duration)>; CUBE], eye: [f64; 3], now: Duration, standing: bool, broken: &str) -> u8 {
+        let share = shares(self.look);
+        let order = order(self.look);
+        let step = if broken == "step" { CUBE_WALK } else { CUBE_STEP };
+        let mut best: Option<((u8, f64), usize)> = None;
+        for f in order {
+            let seen = share[f] > 0;
+            let off = faces[f].map_or(f64::INFINITY, |(at, _)| apart(at, eye));
+            let old = faces[f].is_some_and(|(_, at)| now.saturating_sub(at) >= CUBE_AGE);
+            if !(old || if standing { off >= SAME_EYE } else { seen && off >= step }) {
+                continue;
+            }
+            let first = if seen && faces[f].is_none() { 2 } else { u8::from(old) };
+            let need = if seen && faces[f].is_some() && broken != "need" { off * f64::from(share[f]) } else { 0.0 };
+            if best.is_none_or(|(most, _)| (first, need) > most) {
+                best = Some(((first, need), f));
+            }
+        }
+        best.map_or(0, |(_, f)| 1 << f)
     }
 }
 
@@ -299,7 +356,9 @@ pub struct Session {
     pub refused: u32,
     /// Faces of the cube a second at most.
     pub faces_a_second: u8,
-    /// The rule a gate's break check switches off: `order` `refresh` `standing` `mask` `cap` `giveup`.
+    /// Every round one face with its own eye point, chosen by need, instead of the faces in view together.
+    pub single_faces: bool,
+    /// The rule a gate's break check switches off: `order` `refresh` `standing` `mask` `cap` `giveup` `step` `need`.
     #[cfg(watch_probe)]
     pub broken: &'static str,
     /// A line for each session that ended, for the log.
@@ -309,7 +368,7 @@ pub struct Session {
 impl Session {
     /// `seed`: any number that differs from the last start's.
     pub fn new(seed: u32) -> Self {
-        Self { hello: false, running: None, last_id: seed, credit: SAVED, credited: Duration::ZERO, acts: Vec::new(), refused: 0, reports: Vec::new(), faces_a_second: FACES_A_SECOND, #[cfg(watch_probe)] broken: "" }
+        Self { hello: false, running: None, last_id: seed, credit: SAVED, credited: Duration::ZERO, acts: Vec::new(), refused: 0, reports: Vec::new(), faces_a_second: FACES_A_SECOND, single_faces: false, #[cfg(watch_probe)] broken: "" }
     }
 
     fn broken(&self) -> &'static str {
@@ -476,8 +535,8 @@ impl Session {
 
     /// Once a client tick: the faces to capture from `eye` now, bit each.
     pub fn next_cube(&mut self, eye: [f64; 3], now: Duration) -> Option<u8> {
-        let (rate, broken) = (self.faces_a_second, self.broken());
-        self.running.as_mut()?.due(eye, now, rate, broken)
+        let (rate, single, broken) = (self.faces_a_second, self.single_faces, self.broken());
+        self.running.as_mut()?.due(eye, now, rate, single, broken)
     }
 
     /// The JPEG files of faces seen from one eye point: a round. Dropped while one still has faces to start.

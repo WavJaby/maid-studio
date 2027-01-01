@@ -23,6 +23,8 @@ pub const QUALITY: &str = "jpeg_quality";
 pub const QUALITY_DEFAULT: u8 = 85;
 /// Faces of the cube a second at most.
 pub const CUBE_RATE: &str = "cube_faces_per_second";
+/// Each face of the cube on its own, by need, instead of the faces in view together. To compare on the watch; one of the two rules goes afterwards.
+pub const CUBE_SINGLE: &str = "cube_single_faces";
 pub const KEY: &str = "end_remote";
 
 /// `config/horizon_watch/`: `link.txt` with address and key, `refused` = the stamp of the access file whose key was refused.
@@ -160,7 +162,7 @@ pub fn put_cube(session: u32, eye: [f64; 3], faces: Vec<(u8, Vec<u8>)>) {
 }
 #[cfg(watch_probe)]
 pub fn break_rule(rule: &str) {
-    let rule = ["order", "refresh", "standing", "mask", "cap", "giveup"].into_iter().find(|r| *r == rule).unwrap_or("");
+    let rule = ["order", "refresh", "standing", "mask", "cap", "giveup", "step", "need"].into_iter().find(|r| *r == rule).unwrap_or("");
     with(|l| l.session.broken = rule);
 }
 /// Faces above which leaves turn solid, and the faces of a set at most.
@@ -195,9 +197,10 @@ pub fn before(host: &mut dyn ClientHost) {
         }
     }
     let rate = host.setting_f64(CUBE_RATE).map_or(FACES_A_SECOND, |v| v.clamp(1.0, 10.0) as u8);
+    let single = host.setting_bool(CUBE_SINGLE).unwrap_or(false);
     let playing = host.local_player().is_some();
     with(|l| {
-        l.session.faces_a_second = rate;
+        (l.session.faces_a_second, l.session.single_faces) = (rate, single);
         let now = l.begin.elapsed();
         let left = std::mem::take(&mut l.left);
         l.access(host, on, now);

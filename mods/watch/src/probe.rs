@@ -130,6 +130,12 @@ fn command(host: &mut dyn ClientHost, line: &str) {
         "save" => camera::save_next(rest.into()),
         // the rule of the cube switched off, to show that the gate's check can fail; `break none` for none
         "break" => link::break_rule(rest),
+        "single" => {
+            host.set_setting(link::MOD, link::CUBE_SINGLE, if rest == "on" { "true" } else { "false" });
+        }
+        "cube_rate" => {
+            host.set_setting(link::MOD, link::CUBE_RATE, rest);
+        }
         // off switches the watchdog off, to show that the gate's check can fail
         "release" => probe().keep = rest != "on",
         "list" => LIST_OFF.store(rest != "on", Relaxed),

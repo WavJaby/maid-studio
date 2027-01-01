@@ -62,7 +62,8 @@ impl Hooks for HorizonWatch {
         let faces = SettingSpec::range(link::FACES, "Faces per set", 300.0, limit, 100.0, limit).tooltip("A lower number draws faster on the watch and shows less far.");
         let quality = SettingSpec::range(link::QUALITY, "Sky picture quality", 50.0, 95.0, 5.0, f64::from(link::QUALITY_DEFAULT)).tooltip("JPEG quality of the far pictures on the watch.");
         let rate = SettingSpec::range(link::CUBE_RATE, "Sky faces a second", 1.0, 10.0, 1.0, f64::from(session::FACES_A_SECOND)).tooltip("Far pictures sent to the watch each second at most, while walking.");
-        for setting in [permission, solid, faces, quality, rate] {
+        let single = SettingSpec::toggle(link::CUBE_SINGLE, "Sky faces one by one", false).tooltip("While walking, renew one far picture at a time, the most needed first, instead of all in view together.");
+        for setting in [permission, solid, faces, quality, rate, single] {
             if let Err(e) = registrar.register_setting(setting) {
                 say!("setting: {e}");
             }

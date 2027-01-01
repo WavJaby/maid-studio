@@ -587,6 +587,147 @@ fn a_cube_15_seconds_old_goes_again_whole() {
     assert_eq!(w.captured, [63, 63]);
 }
 
+/// Single faces: every round one face, its own eye point.
+fn single() -> (Bench, Watch) {
+    let (mut b, w) = cubed();
+    b.session.single_faces = true;
+    (b, w)
+}
+const ONE: [u8; CUBE] = [1, 2, 4, 8, 16, 32];
+
+#[test]
+fn single_faces_start_one_by_one_in_the_order_of_the_look() {
+    let (mut b, mut w) = single();
+    w.run(&mut b, 3000);
+    assert_eq!(w.captured, [1, 2, 8, 16, 4, 32]);
+    assert!(w.taken.iter().all(|t| t.1.mask.count_ones() == 1 && t.1.eye == HOME));
+    assert_eq!((w.cube.rounds, w.xs()), (6, [Some(1.0); CUBE]));
+    w.run(&mut b, 5000);
+    assert_eq!(w.captured.len(), 6, "standing with all of the present eye sends nothing");
+}
+
+#[test]
+fn a_single_face_goes_again_a_quarter_block_off_without_an_interval() {
+    let (mut b, mut w) = single();
+    w.run(&mut b, 3000);
+    w.eye[0] = 1.2;
+    w.run(&mut b, 500);
+    assert_eq!(w.captured.len(), 6);
+    w.eye[0] = 1.25;
+    w.run(&mut b, 100);
+    assert_eq!(w.captured[6..], [1], "the face in view alone, from 0.25");
+    // walking on: nothing but the faces a second holds it
+    let from = w.taken.len();
+    for _ in 0..80 {
+        w.eye[0] += 0.3;
+        w.tick(&mut b);
+    }
+    assert!(w.captured[6..].iter().all(|&m| m == 1), "{:?}", w.captured);
+    assert!((19..=21).contains(&(w.taken.len() - from)), "5 a second for 4 s: {}", w.taken.len() - from);
+    assert!(w.taken[from..].windows(2).all(|t| t[1].1.eye[0] > t[0].1.eye[0]), "a fresh eye point each");
+}
+
+#[test]
+fn the_face_with_the_most_distance_times_share_goes_first() {
+    use watch_host::session::shares;
+    let (mut b, mut w) = single();
+    w.run(&mut b, 3000);
+    // between faces 0 and 1, more of 0; the order of the look starts with 0 too
+    w.look = [-50.0, 0.0];
+    let share = shares(w.look);
+    assert!(share[0] > share[1] && share[1] > 0, "{share:?}");
+    b.session.faces_a_second = 1;
+    w.eye[0] = 2.0;
+    w.run(&mut b, 50);
+    assert_eq!(w.captured[6..], [ONE[0]]);
+    // face 0 now 0.3 off, face 1 1.3: 1 by need, against the order
+    for n in 1..=24 {
+        w.eye = [2.3, 64.0, if n % 2 == 0 { 1.0 } else { 1.06 }];
+        w.tick(&mut b);
+    }
+    assert!(0.3 * f64::from(share[0]) < 1.3 * f64::from(share[1]));
+    assert_eq!(w.captured[7..8], [ONE[1]]);
+}
+
+#[test]
+fn a_face_in_view_the_watch_has_not_goes_before_any_need() {
+    let (mut b, mut w) = single();
+    // walking from the start, between faces 1 and 0 (the order of the look: 1 first)
+    w.look = [-45.0, 0.0];
+    for _ in 0..6 {
+        w.eye[0] += 3.0;
+        w.tick(&mut b);
+    }
+    assert_eq!(w.captured[..2], [ONE[1], ONE[0]], "face 1 is 3 blocks off by then, face 0 not seen yet");
+    for _ in 0..60 {
+        w.eye[0] += 0.3;
+        w.tick(&mut b);
+    }
+    assert!(w.captured.iter().all(|&m| m == ONE[0] || m == ONE[1]), "{:?}", w.captured);
+}
+
+#[test]
+fn a_face_only_a_turn_reaches_counts_little_not_nothing() {
+    use watch_host::session::shares;
+    assert_eq!(shares(AHEAD), [81, 0, 0, 0, 0, 0]);
+    // 7 degrees off: the view itself stays on face 0, a turn of 8 more reaches face 3
+    assert_eq!(shares([-97.0, 0.0]), [81, 0, 0, 1, 0, 0]);
+    let (mut b, mut w) = single();
+    w.run(&mut b, 3000);
+    w.look = [-97.0, 0.0];
+    w.eye[0] = 5.0;
+    w.run(&mut b, 300);
+    assert_eq!(w.captured[6..], [ONE[0], ONE[3]]);
+}
+
+#[test]
+fn standing_the_other_faces_follow_one_by_one() {
+    let (mut b, mut w) = single();
+    w.run(&mut b, 3000);
+    w.eye[0] = 5.0;
+    w.run(&mut b, 500);
+    assert_eq!(w.captured[6..], [ONE[0]]);
+    w.run(&mut b, 3000);
+    assert_eq!(w.captured[7..], [ONE[1], ONE[3], ONE[4], ONE[2], ONE[5]]);
+    assert_eq!(w.xs(), [Some(5.0); CUBE]);
+}
+
+#[test]
+fn old_single_faces_go_one_by_one_also_out_of_view_while_walking() {
+    let (mut b, mut w) = single();
+    w.run(&mut b, 17_000);
+    assert_eq!(w.captured, [1, 2, 8, 16, 4, 32, 1, 2, 8, 16, 4, 32]);
+    // walking: the face in view is always due; the others still get their turn once 15 s old
+    let from = w.captured.len();
+    for _ in 0..340 {
+        w.eye[0] += 0.3;
+        w.tick(&mut b);
+    }
+    let sent = &w.captured[from..];
+    assert!(ONE.iter().all(|m| sent.contains(m)) && sent.iter().all(|m| m.count_ones() == 1), "{sent:?}");
+    assert!(sent.iter().filter(|&&m| m != 1).count() <= 10, "{sent:?}");
+}
+
+#[test]
+fn single_faces_keep_the_three_unnamed_and_the_give_up() {
+    let (mut b, mut w) = single();
+    w.deaf = true;
+    w.run(&mut b, 1500);
+    assert_eq!(w.taken.len(), 3);
+    w.deaf = false;
+    w.run(&mut b, 1500);
+    assert_eq!((w.cube.rounds, w.cube.dropped), (6, 0));
+    // the last of the six after a move is refused: nothing follows to pass over it
+    w.lose = vec![11];
+    w.eye[0] = 5.0;
+    w.run(&mut b, 1500);
+    let (refused, head) = w.taken[11];
+    w.run(&mut b, 3000);
+    let (at, again) = w.taken[12];
+    assert!((refused + 2000..refused + 2200).contains(&at) && (again.face, again.id) == (head.face, 13), "{:?}", w.taken);
+    assert_eq!(w.xs(), [Some(5.0); CUBE]);
+}
+
 #[test]
 fn the_round_number_wraps() {
     let (mut b, mut w) = cubed();
