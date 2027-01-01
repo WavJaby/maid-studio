@@ -3,6 +3,7 @@ how far the sky picture's things sit from where the blocks put them, over a reco
 Modes:
   inf  (default): sky at infinity at 24, 32, 48 blocks (W2i table).
   box:  both sky at infinity and the watch's own box projection (half side 48 around the picture's eye) at 24, 32, 48 blocks.
+        Rows `after_stop`: poses within AFTER_STOP of the level walk ending.
   lead: predicted eye (eye + level velocity * lead, none when standing, clipped before solid blocks in --scene) at 24 blocks with box48.
   age:  picture-age breakdown (pose->far0, far0->farLast, farLast->shown, total) and 300 KB/s wire-send estimate.
 Default: read-only"""
@@ -20,6 +21,8 @@ GRID = [(i / 8, j / 8) for i in range(-8, 9) for j in range(-8, 9)]
 DISTANCES = (24, 32, 48)
 BOX_HALF = 48.0
 TELEPORT = 20
+# ms after the level walk ended that count as just after a stop
+AFTER_STOP = 1500
 PIECE = 8192
 FAR_HEADER = 66
 
@@ -138,6 +141,8 @@ def write_csv(out, lines, cmd_line=None):
 def run_shift(path, out, include_box, cmd_line):
     watch, look, born, rows = record.Watch(), (0.0, 0.0), {}, []
     before, dropped = None, 0
+    # when the level walk last went on, and when it stopped
+    going, stopped = False, None
     projs = (("inf", None), ("box48", BOX_HALF)) if include_box else (("inf", None),)
     for ms, kind, body in record.records(path):
         if kind == record.TO_WATCH and body[32] == 6 and record.far(body)[5] == 0:
@@ -151,9 +156,14 @@ def run_shift(path, out, include_box, cmd_line):
         eye = (g[0], g[2], g[1])
         walked = before is not None and record.apart(eye, before) > 0.05
         jumped = before is not None and record.apart(eye, before) > 8
+        level = before is not None and record.apart(eye[:2], before[:2]) > record.SAME
         before = eye
         if jumped:
-            watch.shown = {}
+            watch.shown, going, stopped, level = {}, False, None, False
+        if going and not level:
+            stopped = ms
+        going = level
+        after_stop = not level and stopped is not None and ms - stopped <= AFTER_STOP
         ahead, right, up = basis(*look)
         per = {(pname, d): [] for pname, _ in projs for d in DISTANCES}
         apart, age = [], []
@@ -172,7 +182,7 @@ def run_shift(path, out, include_box, cmd_line):
                     per[(pname, d)].append(shift_metrics(eye, of, ray, ahead, right, up, d, box_half))
         else:
             if max(apart) <= TELEPORT:
-                rows.append((ms, walked, max(apart), max(age), per))
+                rows.append((ms, walked, max(apart), max(age), per, after_stop))
             else:
                 dropped += 1
     if not rows:
@@ -180,7 +190,7 @@ def run_shift(path, out, include_box, cmd_line):
     header = "rec,poses,which,proj,blocks,unit,median,p95,worst" if include_box else "rec,poses,which,blocks,unit,median,p95,worst"
     lines = [header]
     name = path.replace("\\", "/").rsplit("/", 1)[-1]
-    for which, part in (("walking", [r for r in rows if r[1]]), ("standing", [r for r in rows if not r[1]]), ("all", rows)):
+    for which, part in (("walking", [r for r in rows if r[1]]), ("standing", [r for r in rows if not r[1]]), ("after_stop", [r for r in rows if r[5]]), ("all", rows)):
         if not part:
             continue
 

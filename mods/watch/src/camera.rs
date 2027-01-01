@@ -4,6 +4,7 @@ use crate::stats;
 use crate::wire::{CUBE, FACE_SIDE};
 use std::any::Any;
 use std::sync::Mutex;
+use std::time::Duration;
 #[cfg(watch_probe)]
 use std::time::Instant;
 
@@ -51,6 +52,8 @@ struct Capture {
     number: u32,
     session: u32,
     eye: [f64; 3],
+    /// When the eye was fixed, on the link's clock.
+    at: Duration,
     face: usize,
     /// Its view was asked of this frame; drawn; its picture came.
     asked: bool,
@@ -94,13 +97,14 @@ pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
-/// The face for the session from where the eye is at the next frame, unless a capture is under way for it.
-pub fn capture_face(session: u32, face: u8) {
+/// The face for the session from `from`, else from where the last frame's eye was, unless a capture is under way for it.
+pub fn capture_face(session: u32, face: u8, from: Option<[f64; 3]>, at: Duration) {
     let mut c = camera();
     let Some((eye, ..)) = c.pose else { return };
     if c.cube.as_ref().is_none_or(|cube| cube.session != session) {
         c.cubes += 1;
-        c.cube = Some(Capture { number: c.cubes, session, eye, face: usize::from(face), asked: false, drawn: false, read: false });
+        let eye = from.unwrap_or(eye);
+        c.cube = Some(Capture { number: c.cubes, session, eye, at, face: usize::from(face), asked: false, drawn: false, read: false });
     }
 }
 
@@ -233,7 +237,7 @@ fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
     say!("CUBE face={face} bytes={} encode_ms={:.2}", jpeg.len(), start.elapsed().as_secs_f64() * 1000.0);
     let cube = camera().cube.take_if(|cube| cube.number == number);
     if let Some(cube) = cube.filter(|_| !jpeg.is_empty()) {
-        crate::link::put_face(cube.session, cube.eye, face as u8, jpeg);
+        crate::link::put_face(cube.session, cube.eye, cube.at, face as u8, jpeg);
     }
 }
 

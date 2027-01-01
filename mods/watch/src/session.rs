@@ -1,4 +1,5 @@
 //! One watch session: when it runs, what goes out next, what the watch's messages mean for the game. No sockets, no game; the time is handed in.
+use crate::lead::{Delays, Trail};
 use crate::set::Set;
 use crate::textures::Palette;
 use crate::wire::{self, CUBE, FromWatch, Input, Look, Phase, Pose};
@@ -73,7 +74,7 @@ impl Unshown {
     }
 }
 
-/// A face's eye point, and when it was captured.
+/// A face's eye point, and when that was fixed for its capture.
 type Seen = ([f64; 3], Duration);
 
 /// The face captured and not yet started.
@@ -210,6 +211,11 @@ struct Running {
     fresh: bool,
     /// Where the eye last moved to, and when; None while it has not moved at all.
     moved: Option<([f64; 3], Option<Duration>)>,
+    /// The eyes of the last ticks, for the face's eye ahead of them.
+    trail: Trail,
+    delays: Delays,
+    /// When the lead was last told in the log, and what it was.
+    told: Option<(Duration, f64)>,
     /// The id of the face started last.
     far_id: u32,
     pieces: VecDeque<Vec<u8>>,
@@ -254,6 +260,10 @@ impl Running {
             self.progressed = now;
             self.on_watch[usize::from(u.face)] = Some(u.seen);
             self.tally.shown.push(now.saturating_sub(u.seen.1).as_secs_f64());
+            // only the face named: one passed over was never answered
+            if u.id == far {
+                self.delays.add(now.saturating_sub(u.seen.1));
+            }
         }
     }
 
@@ -268,8 +278,10 @@ impl Running {
         }
     }
 
-    /// The face to capture now from `eye`, if it could start to leave at once.
-    fn due(&mut self, eye: [f64; 3], now: Duration, rate: u8, broken: &str) -> Option<u8> {
+    /// The face to capture now, if it could start to leave at once. The player is at `eye`; a capture would be taken from `from` (`eye`, or ahead of it).
+    /// Standing or moving is the player's; how far off a face is, `from`'s against the eye it was sent from: like with like, or the lead itself would
+    /// count as movement, and one who stops would stay beside a picture from ahead.
+    fn due(&mut self, eye: [f64; 3], from: [f64; 3], now: Duration, rate: u8, broken: &str) -> Option<u8> {
         match self.moved {
             None => self.moved = Some((eye, None)),
             Some((at, _)) if apart(at, eye) > SAME_EYE => self.moved = Some((eye, Some(now))),
@@ -281,7 +293,7 @@ impl Running {
         if self.set_id == 0 || self.quiet || (broken == "refresh" && self.far_id >= CUBE as u32) {
             return None;
         }
-        let face = self.neediest(eye, now, standing, broken)?;
+        let face = self.neediest(from, now, standing, broken)?;
         // one captured face at most, never behind a set or face still leaving
         let held = [
             !self.set.is_empty() || !self.pieces.is_empty() || self.captured.is_some(),
@@ -334,6 +346,8 @@ pub struct Session {
     pub refused: u32,
     /// Faces of the cube a second at most.
     pub faces_a_second: u8,
+    /// Seconds the face's eye goes ahead of a walking player, 0: off; None: by the delay measured.
+    pub lead: Option<f64>,
     /// The rule a gate's break check switches off: `order` `refresh` `standing` `cap` `giveup` `step` `need`.
     #[cfg(watch_probe)]
     pub broken: &'static str,
@@ -344,7 +358,7 @@ pub struct Session {
 impl Session {
     /// `seed`: any number that differs from the last start's.
     pub fn new(seed: u32) -> Self {
-        Self { hello: false, running: None, last_id: seed, credit: SAVED, credited: Duration::ZERO, acts: Vec::new(), refused: 0, reports: Vec::new(), faces_a_second: FACES_A_SECOND, #[cfg(watch_probe)] broken: "" }
+        Self { hello: false, running: None, last_id: seed, credit: SAVED, credited: Duration::ZERO, acts: Vec::new(), refused: 0, reports: Vec::new(), faces_a_second: FACES_A_SECOND, lead: None, #[cfg(watch_probe)] broken: "" }
     }
 
     fn broken(&self) -> &'static str {
@@ -469,6 +483,14 @@ impl Session {
         if !matches!(broken, "giveup") {
             r.give_up(now);
         }
+        // on change, and no oftener than every 10 s
+        if let Some(delay) = r.delays.median() {
+            let lead = self.lead.unwrap_or_else(|| r.delays.lead());
+            if r.told.is_none_or(|(at, was)| now.saturating_sub(at) >= Duration::from_secs(10) && (lead - was).abs() >= 0.02) {
+                r.told = Some((now, lead));
+                self.reports.push(format!("LEAD delay_ms={} lead_s={lead:.2} automatic={}", delay.as_millis(), self.lead.is_none()));
+            }
+        }
         let silent = now.saturating_sub(r.last_input);
         if silent >= STOP {
             self.stop();
@@ -480,6 +502,8 @@ impl Session {
     /// The game turned the view by itself: the watch follows, and its own look counts again once it repeated this one.
     pub fn turn(&mut self, look: Look) {
         if let Some(r) = &mut self.running {
+            // a teleport comes with one
+            r.trail.clear();
             (r.tell, r.asked, r.look) = (Some(look), Some(look), look);
         }
     }
@@ -509,13 +533,24 @@ impl Session {
         r.set.push_back(wire::faces(r.set_id, set.origin, set.records.iter().map(|f| (*f, set.textures.slots[&f.material]))));
     }
 
-    /// Once a client tick: the face to capture from `eye` now.
-    pub fn face_due(&mut self, eye: [f64; 3], now: Duration) -> Option<u8> {
-        let (rate, broken) = (self.faces_a_second, self.broken());
-        self.running.as_mut()?.due(eye, now, rate, broken)
+    /// The delay measured this session, once enough faces were answered, and the lead in force.
+    pub fn lead_now(&self) -> (Option<Duration>, f64) {
+        let delays = self.running.as_ref().map(|r| &r.delays);
+        (delays.and_then(Delays::median), self.lead.unwrap_or_else(|| delays.map_or(crate::lead::LEAD, Delays::lead)))
     }
 
-    /// The JPEG file of the face seen from `eye`. Dropped while one still waits to start.
+    /// Once a client tick: the face to capture now, and the eye to take it from where that is not the player's own. `stop` cuts the way from the
+    /// player's eye to the one ahead short of the blocks. No lead while `riding`: unmeasured. One face a round, so no round has two eyes.
+    pub fn face_due(&mut self, eye: [f64; 3], riding: bool, now: Duration, stop: impl FnOnce([f64; 3], [f64; 3]) -> [f64; 3]) -> Option<(u8, Option<[f64; 3]>)> {
+        let (rate, broken, lead) = (self.faces_a_second, self.broken(), if riding { 0.0 } else { self.lead_now().1 });
+        let r = self.running.as_mut()?;
+        let by = r.trail.ahead(eye, lead, SAME_EYE);
+        let ahead = (by != [0.0; 3]).then(|| stop(eye, std::array::from_fn(|i| eye[i] + by[i])));
+        let face = r.due(eye, ahead.unwrap_or(eye), now, rate, broken)?;
+        Some((face, ahead))
+    }
+
+    /// The JPEG file of the face seen from `eye`, fixed at `now`. Dropped while one still waits to start.
     pub fn put_face(&mut self, session: u32, eye: [f64; 3], face: u8, jpeg: Vec<u8>, now: Duration) {
         let Some(r) = self.running.as_mut().filter(|r| r.id == session) else { return };
         if r.captured.is_none() && !jpeg.is_empty() && jpeg.len() <= wire::FACE_MAX {
