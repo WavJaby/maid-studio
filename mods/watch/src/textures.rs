@@ -129,12 +129,12 @@ impl Palette {
         self.nearest[key(c)]
     }
 
-    /// The `world` message's palettes: each brightness, 256 RGB565.
+    /// The `world` message's palettes: each brightness, 256 RGB565, rounded to the nearest representable value and clamped.
     pub fn levels(&self) -> [[u16; 256]; 8] {
         LEVELS.map(|l| {
             self.colours.map(|c| {
-                let [r, g, b] = c.map(|v| (f32::from(v) * l) as u16);
-                (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+                let q = |v: u8, max: u16| ((f32::from(v) * l * f32::from(max) / 255.0).round() as u16).min(max);
+                q(c[0], 31) << 11 | q(c[1], 63) << 5 | q(c[2], 31)
             })
         })
     }

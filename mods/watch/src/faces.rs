@@ -84,9 +84,19 @@ pub struct Seen {
     pub cell: u32,
     /// The cell whose light falls on it.
     pub lit: u32,
+    /// Second cell whose light is maxed with `lit` (fluid faces: cell and cell +/- UP).
+    pub lit_also: u32,
     pub face: Face,
     pub plant: bool,
     pub distance: f32,
+}
+
+impl Seen {
+    /// Light (sky << 4 | block) falling on this face, matching the game's max over both cells for fluids.
+    pub fn light(&self, paint: &impl Paint) -> u8 {
+        let (a, b) = (paint.light(self.lit), paint.light(self.lit_also));
+        (a >> 4).max(b >> 4) << 4 | (a & 15).max(b & 15)
+    }
 }
 
 /// A texture of its own: a template in a colour.
@@ -107,6 +117,7 @@ pub struct Record {
     pub width: i32,
     pub height: i32,
     pub material: Material,
+    pub blend: u8,
 }
 
 impl Record {
@@ -119,7 +130,7 @@ impl Record {
         };
         let offset = (u.rem_euclid(CELL) | v.rem_euclid(CELL) << 4) as u8;
         let kind = self.direction | u8::from(self.holes) << 3 | self.light << 4;
-        [x[0], x[1], y[0], y[1], z[0], z[1], kind, self.width as u8, self.height as u8, slot, offset, 0]
+        [x[0], x[1], y[0], y[1], z[0], z[1], kind, self.width as u8, self.height as u8, slot, offset, self.blend]
     }
 }
 
@@ -272,7 +283,8 @@ impl<'a> Space<'a> {
                     return own as u8;
                 }
                 let p = region.position(i);
-                space.surface(p, above(p)).map_or(own, |(f, top)| if Some(f) == space.inside { own } else { own.max(top) }) as u8
+                // water is blended and hides nothing behind it; lava stays opaque
+                space.surface(p, above(p)).map_or(own, |(f, top)| if f == Fluid::Water || Some(f) == space.inside { own } else { own.max(top) }) as u8
             })
             .collect();
         space
@@ -293,7 +305,7 @@ impl<'a> Space<'a> {
     }
 
     /// Calls `f` for every face of the block at `p` that its neighbours leave open.
-    fn open_faces(&self, p: [i32; 3], mut f: impl FnMut(Face, bool)) {
+    fn open_faces(&self, p: [i32; 3], mut f: impl FnMut(Face, bool, bool)) {
         let state = self.region.get(p);
         let Some(model) = self.shapes.models.get(state as usize) else { return };
         let next = |side: u8| {
@@ -313,7 +325,7 @@ impl<'a> Space<'a> {
             if self.shut(p) {
                 (face.template, face.holes) = (face.filled, false);
             }
-            f(face, model.plant);
+            f(face, model.plant, false);
         }
         let above = [p[0], p[1] + 1, p[2]];
         let Some((fluid, top)) = self.surface(p, above).filter(|(f, _)| Some(*f) != self.inside) else { return };
@@ -328,7 +340,7 @@ impl<'a> Space<'a> {
                 None if face.flush && hidden(side) => continue,
                 None => {}
             }
-            f(face, false);
+            f(face, false, true);
         }
     }
 
@@ -457,10 +469,18 @@ fn collect(space: &Space, p: [i32; 3], out: &mut Vec<Seen>) {
     if distance > space.reach.to || distance < space.reach.from {
         return;
     }
-    space.open_faces(p, |face, plant| {
+    space.open_faces(p, |face, plant, fluid| {
         let n = normal(face.side);
-        let lit = if face.flush { region.index(std::array::from_fn(|i| p[i] + n[i])).unwrap_or(cell) } else { cell };
-        out.push(Seen { cell: cell as u32, lit: lit as u32, face, plant, distance });
+        let (lit, lit_also) = if fluid {
+            let dy = if face.side == 0 { -1 } else { 1 };
+            (region.index([p[0], p[1] + dy, p[2]]).unwrap_or(cell), cell)
+        } else if face.flush {
+            let to = region.index(std::array::from_fn(|i| p[i] + n[i])).unwrap_or(cell);
+            (to, to)
+        } else {
+            (cell, cell)
+        };
+        out.push(Seen { cell: cell as u32, lit: lit as u32, lit_also: lit_also as u32, face, plant, distance });
     });
 }
 
@@ -592,31 +612,31 @@ pub fn origin(pose: &Pose) -> [i32; 3] {
     [x, y - 1.61, z].map(|v| v.floor() as i32)
 }
 
-/// The plane a face lies in and what keeps it from merging with another: side, depth, texture, light, holes; and its rectangle there. Both in 1/16 from `origin`.
-type Plane = (u8, i32, Material, u8, bool);
+/// The plane a face lies in and what keeps it from merging with another: side, depth, texture, light, holes, blend; and its rectangle there. Both in 1/16 from `origin`.
+type Plane = (u8, i32, Material, u8, bool, u8);
 fn lay(region: &Region, s: &Seen, origin: [i32; 3], curve: &[f32], paint: &impl Paint) -> (Plane, [i32; 4]) {
     let p = region.position(s.cell as usize);
     let from: [i32; 3] = std::array::from_fn(|i| (p[i] - origin[i]) * CELL);
     let face = &s.face;
     let [a, b] = plane_axes(face.side);
-    let light = curve[paint.light(s.lit) as usize].max(brightness(0, face.glow, 0));
+    let light = curve[s.light(paint) as usize].max(brightness(0, face.glow, 0));
     let material = Material { template: face.template, tint: face.tint.map(|t| coarse(paint.tint(s.cell, t))) };
     let rect = [from[a] + face.rect[0], from[b] + face.rect[1], from[a] + face.rect[2], from[b] + face.rect[3]];
-    ((face.side, from[axis(face.side)] + face.depth, material, level(face, light), face.holes), rect)
+    ((face.side, from[axis(face.side)] + face.depth, material, level(face, light), face.holes, face.blend), rect)
 }
 
 fn curve(dark: u8) -> Vec<f32> {
     (0..=255u8).map(|l| brightness(l >> 4, l & 15, dark)).collect()
 }
 
-fn record((side, depth, material, light, holes): Plane, r: [i32; 4]) -> Record {
+fn record((side, depth, material, light, holes, blend): Plane, r: [i32; 4]) -> Record {
     let at = match side {
         0 | 1 => [r[0], r[1], depth],
         4 | 5 => [depth, r[0], r[1]],
         _ => [r[0], depth, r[1]],
     };
     let direction = [4, 5, 2, 3, 0, 1, 6, 7][side as usize];
-    Record { at, direction, holes, light, width: r[2] - r[0], height: r[3] - r[1], material }
+    Record { at, direction, holes, light, width: r[2] - r[0], height: r[3] - r[1], material, blend }
 }
 
 /// Joins faces of one plane, texture, light and kind into records, `origin` being their zero.

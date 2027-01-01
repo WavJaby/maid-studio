@@ -18,7 +18,7 @@ fn palette() -> Palette {
 /// `new` textures, `faces` records.
 fn set(new: usize, faces: usize) -> Set {
     let material = Material { template: 0, tint: None };
-    let record = Record { at: [16, 32, 48], direction: 5, holes: true, light: 2, width: 16, height: 240, material };
+    let record = Record { at: [16, 32, 48], direction: 5, holes: true, light: 2, width: 16, height: 240, material, blend: 0 };
     let textures = Assigned { slots: [(material, 9)].into(), new: (0..new).map(|i| (i as u8, [i as u8; 256])).collect(), short: 0 };
     Set { origin: [1, 2, 3], records: vec![record; faces], textures, cut: Cut::default(), seen: faces, times: Times::default() }
 }
@@ -368,8 +368,8 @@ impl Watch {
     fn tick(&mut self, b: &mut Bench) {
         b.session.receive(&watch::input(&Input { look: self.look, ..input(1, b.got) }), ms(b.now));
         b.session.tick(ms(b.now));
-        if let Some(face) = b.session.face_due(self.eye, ms(b.now)) {
-            b.session.put_face(42, self.eye, face, capture(self.captured.len(), face), ms(b.now));
+        if let Some((face, from)) = b.session.face_due(self.eye, false, ms(b.now), |_, to| to) {
+            b.session.put_face(42, from.unwrap_or(self.eye), face, capture(self.captured.len(), face), ms(b.now));
             self.captured.push(face);
         }
         let mut messages = Vec::new();
@@ -413,7 +413,9 @@ impl Watch {
 
 fn cubed() -> (Bench, Watch) {
     let mut b = Bench::new();
-    assert_eq!(b.session.face_due(HOME, ms(0)), None, "the first set goes first");
+    // the rules as without a lead; the lead has its own tests
+    b.session.lead = Some(0.0);
+    assert_eq!(b.session.face_due(HOME, false, ms(0), |_, to| to), None, "the first set goes first");
     b.session.put_set(42, &palette(), &set(0, 1));
     (b, Watch { cube: watch::Cube::default(), set: 0, far: 0, eye: HOME, look: AHEAD, captured: Vec::new(), taken: Vec::new(), lose: Vec::new(), deaf: false })
 }
@@ -657,9 +659,9 @@ fn no_cube_in_a_quiet_or_ended_session_and_its_line_counts_them() {
     let (mut b, mut w) = cubed();
     w.run(&mut b, 3000);
     b.session.tick(ms(b.now + 600));
-    assert_eq!(b.session.face_due([50.0, 64.0, 1.0], ms(b.now + 20_000)), None);
+    assert_eq!(b.session.face_due([50.0, 64.0, 1.0], false, ms(b.now + 20_000), |_, to| to), None);
     b.session.disconnected();
-    assert_eq!(b.session.face_due([50.0, 64.0, 1.0], ms(b.now + 20_000)), None);
+    assert_eq!(b.session.face_due([50.0, 64.0, 1.0], false, ms(b.now + 20_000), |_, to| to), None);
     let report = b.session.reports.pop().unwrap();
     assert!(report.starts_with("SESSION sets=1 faces=1/1/1 solid_sets=0 bytes world=4133 ") && report.contains("cube_faces=6 cube_shown=6 "), "{report}");
 }
@@ -875,3 +877,82 @@ fn a_press_released_within_one_tick_counts_for_exactly_that_tick() {
     assert_eq!(b.session.acts(), []);
 }
 
+
+/// The face in view on the watch against the player, after `ticks` of walking east at 4 blocks a second.
+fn stroll(b: &mut Bench, w: &mut Watch, ticks: usize) -> f64 {
+    for _ in 0..ticks {
+        w.eye[0] += 0.2;
+        w.tick(b);
+    }
+    w.xs()[0].unwrap() - w.eye[0]
+}
+
+#[test]
+fn walking_the_faces_are_taken_ahead_and_after_a_stop_from_the_true_eye() {
+    let (mut b, mut w) = cubed();
+    w.run(&mut b, 3000);
+    let behind = stroll(&mut b, &mut w, 60);
+    assert!(behind < 0.0, "without a lead the picture is behind: {behind}");
+    let (mut b, mut w) = cubed();
+    b.session.lead = Some(0.5);
+    w.run(&mut b, 3000);
+    assert_eq!(w.xs(), [Some(1.0); CUBE], "standing: no lead");
+    // 0.5 s at 4 blocks a second is 2 blocks, less what was walked since the face was taken
+    let ahead = stroll(&mut b, &mut w, 60);
+    assert!((0.5..2.0).contains(&ahead) && (ahead - behind - 2.0).abs() < 0.01, "{ahead} {behind}");
+    // the stop: every face from the true eye, those in view at once
+    w.run(&mut b, 500);
+    assert!((w.xs()[0].unwrap() - w.eye[0]).abs() < 0.01, "{:?} {}", w.xs(), w.eye[0]);
+    w.run(&mut b, 3000);
+    assert!(w.xs().iter().all(|x| (x.unwrap() - w.eye[0]).abs() < 0.01), "{:?} {}", w.xs(), w.eye[0]);
+    let sent = w.captured.len();
+    w.run(&mut b, 5000);
+    assert_eq!(w.captured.len(), sent, "standing with all of the true eye sends nothing");
+}
+
+#[test]
+fn no_lead_riding_across_a_teleport_a_view_set_by_the_game_or_with_zero() {
+    let (mut b, mut w) = cubed();
+    w.run(&mut b, 3000);
+    let mut x = 1.0;
+    // six ticks of walking; whether a face due in each would be taken ahead
+    let walk = |b: &mut Bench, x: &mut f64, riding| -> Vec<bool> {
+        (0..6)
+            .map(|_| {
+                (*x, b.now) = (*x + 0.2, b.now + 50);
+                b.session.face_due([*x, 64.0, 1.0], riding, ms(b.now), |_, to| to).is_some_and(|(_, from)| from.is_some())
+            })
+            .collect()
+    };
+    b.session.lead = Some(0.5);
+    b.session.turn([-90.0, 0.0]);
+    assert_eq!(walk(&mut b, &mut x, false), [false, false, false, false, true, true], "a view set by the game");
+    assert_eq!(walk(&mut b, &mut x, true), [false; 6], "riding");
+    b.session.turn([-90.0, 0.0]);
+    assert_eq!(walk(&mut b, &mut x, false)[..4], [false; 4], "and again while walking");
+    x += 30.0;
+    assert_eq!(walk(&mut b, &mut x, false)[..3], [false; 3], "a teleport");
+    b.session.lead = Some(0.0);
+    assert_eq!(walk(&mut b, &mut x, false), [false; 6], "off");
+    // one step of a block while standing is no walk
+    let (mut b, mut w) = cubed();
+    w.run(&mut b, 3000);
+    b.session.lead = Some(0.5);
+    for x in [1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 2.0] {
+        b.now += 50;
+        assert!(b.session.face_due([x, 64.0, 1.0], false, ms(b.now), |_, to| to).is_none_or(|(_, from)| from.is_none()), "{x}");
+    }
+}
+
+#[test]
+fn automatic_the_lead_follows_the_delay_of_answered_faces_standing_ones_too_and_a_new_session_starts_anew() {
+    let (mut b, mut w) = cubed();
+    b.session.lead = None;
+    assert_eq!(b.session.lead_now(), (None, 0.5), "before enough answers");
+    // standing: the six of the start are answered in the tick they leave
+    w.run(&mut b, 3000);
+    let (delay, lead) = b.session.lead_now();
+    assert!(delay.is_some_and(|d| d < ms(200)) && lead == 0.2, "{delay:?} {lead}");
+    b.session.receive(&watch::hello(), ms(b.now));
+    assert_eq!(b.session.lead_now(), (None, 0.5), "a new session");
+}

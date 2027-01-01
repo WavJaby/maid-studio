@@ -545,7 +545,7 @@ pub fn colour(dir: &str) {
 
 const TEXT: u8 = 2;
 
-fn records_of(path: &str) -> Vec<(u32, u8, Vec<u8>)> {
+pub(crate) fn records_of(path: &str) -> Vec<(u32, u8, Vec<u8>)> {
     let data = std::fs::read(path).expect("recording");
     assert_eq!(&data[..4], b"VXR1");
     let (mut at, mut out) = (4, Vec::new());
@@ -559,7 +559,7 @@ fn records_of(path: &str) -> Vec<(u32, u8, Vec<u8>)> {
     out
 }
 
-fn write_rec(path: &str, list: &[(u32, u8, Vec<u8>)]) {
+pub(crate) fn write_rec(path: &str, list: &[(u32, u8, Vec<u8>)]) {
     let mut out = b"VXR1".to_vec();
     for (ms, kind, body) in list {
         out.extend_from_slice(&ms.to_le_bytes());
@@ -570,7 +570,7 @@ fn write_rec(path: &str, list: &[(u32, u8, Vec<u8>)]) {
     std::fs::write(path, out).expect("write");
 }
 
-fn eye_of(body: &[u8], at: usize) -> [f64; 3] {
+pub(crate) fn eye_of(body: &[u8], at: usize) -> [f64; 3] {
     let one = |i: usize| f64::from(i32::from_le_bytes(body[at + i..at + i + 4].try_into().expect("block"))) + f64::from(u16::from_le_bytes(body[at + i + 4..at + i + 6].try_into().expect("fraction"))) / 65536.0;
     [one(0), one(12), one(6)]
 }
@@ -730,7 +730,7 @@ pub fn river(scene: &str, out: &str) {
         let ms = 100 + 500 * n as u32;
         let place = part(&w.scene, pose.eye);
         let zero = origin(pose);
-        let search = |holed: &Holed| kinds.seen_through(&place.region, pose, holed);
+        let search = |holed: &Holed| kinds.seen(&place.region, pose, holed);
         let found = search(&leaves.holed(leaves.first()));
         let (records, _) = within(&place.region, &kinds.shapes, found, search, pose, place.dark, &place, LIMIT, &mut leaves);
         let assigned = slots.assign(records.iter().map(|r| r.material), |m: Material| {
@@ -744,12 +744,8 @@ pub fn river(scene: &str, out: &str) {
         for chunk in assigned.new.chunks(31) {
             made.push((ms, TO_WATCH, wire::textures(chunk)));
         }
-        let mut message = wire::faces(n as u32 + 1, zero, records.iter().map(|r| (*r, assigned.slots[&r.material])));
-        let mut water = 0;
-        for (r, bytes) in records.iter().zip(message[51..].chunks_exact_mut(12)) {
-            bytes[11] = u8::from(kinds.blend.contains(&r.material.template));
-            water += usize::from(bytes[11]);
-        }
+        let message = wire::faces(n as u32 + 1, zero, records.iter().map(|r| (*r, assigned.slots[&r.material])));
+        let water = records.iter().filter(|r| r.blend != 0).count();
         counts.push(records.len());
         marked.push(water);
         made.push((ms, TO_WATCH, message));

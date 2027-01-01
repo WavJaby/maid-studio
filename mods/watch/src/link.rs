@@ -1,6 +1,7 @@
 //! The watch link in the game: permission, access file, the sign on the screen, and the session's needs met from the world, the camera and the input.
 use crate::aim::{self, Aim};
 use crate::input::{self, Move};
+use crate::lead;
 use crate::local::LocalSocket;
 use crate::route::{Access, Dial, Event, News, Relay, Route, Sent, Socket};
 use crate::session::{Act, FACES_A_SECOND, Session};
@@ -23,6 +24,9 @@ pub const QUALITY: &str = "jpeg_quality";
 pub const QUALITY_DEFAULT: u8 = 85;
 /// Faces of the cube a second at most.
 pub const CUBE_RATE: &str = "cube_faces_per_second";
+/// The sky picture's eye ahead of a walking player: by the delay measured, or else this many seconds.
+pub const LEAD_AUTO: &str = "picture_lead_auto";
+pub const LEAD: &str = "picture_lead_seconds";
 pub const KEY: &str = "end_remote";
 
 /// `config/horizon_watch/`: `link.txt` with address and key, `refused` = the stamp of the access file whose key was refused.
@@ -155,8 +159,8 @@ pub fn session() -> Option<u32> {
 pub fn put_set(session: u32, palette: &Palette, set: &Set) {
     with(|l| l.session.put_set(session, palette, set));
 }
-pub fn put_face(session: u32, eye: [f64; 3], face: u8, jpeg: Vec<u8>) {
-    with(|l| l.session.put_face(session, eye, face, jpeg, l.begin.elapsed()));
+pub fn put_face(session: u32, eye: [f64; 3], at: Duration, face: u8, jpeg: Vec<u8>) {
+    with(|l| l.session.put_face(session, eye, face, jpeg, at));
 }
 #[cfg(watch_probe)]
 pub fn break_rule(rule: &str) {
@@ -195,9 +199,11 @@ pub fn before(host: &mut dyn ClientHost) {
         }
     }
     let rate = host.setting_f64(CUBE_RATE).map_or(FACES_A_SECOND, |v| v.clamp(1.0, 10.0) as u8);
+    let fixed = host.setting_f64(LEAD).map_or(lead::LEAD, |v| v.clamp(0.0, 1.0));
+    let ahead = (!host.setting_bool(LEAD_AUTO).unwrap_or(true)).then_some(fixed);
     let playing = host.local_player().is_some();
     with(|l| {
-        l.session.faces_a_second = rate;
+        (l.session.faces_a_second, l.session.lead) = (rate, ahead);
         let now = l.begin.elapsed();
         let left = std::mem::take(&mut l.left);
         l.access(host, on, now);
@@ -354,6 +360,9 @@ pub fn after(host: &mut dyn ClientHost) {
     }
     let Some(entity) = host.local_player().map(|p| p.entity()) else { return };
     let (Some(eye), Some(look)) = (entity.eye_position(host), host.local_rotation()) else { return };
+    let riding = entity.is_passenger(host).unwrap_or(false);
+    // taken before the link's lock: the world's is never taken under it
+    let blocks = crate::world::blocks();
     let cube = with(|l| {
         let now = l.begin.elapsed();
         l.tick += 1;
@@ -375,10 +384,11 @@ pub fn after(host: &mut dyn ClientHost) {
             let session = &mut l.session;
             on_socket(host, route.local(), &mut l.local, |socket| session.send(now, |message| route.send(socket, message)));
         }
-        l.session.face_due(eye, now).and_then(|face| Some((l.session.id()?, face)))
+        let stop = |from, to| blocks.as_ref().map_or(from, |(region, shapes)| lead::stop(region, shapes, from, to));
+        l.session.face_due(eye, riding, now, stop).and_then(|(face, from)| Some((l.session.id()?, face, from, now)))
     });
-    if let Some((session, face)) = cube {
-        crate::camera::capture_face(session, face);
+    if let Some((session, face, from, at)) = cube {
+        crate::camera::capture_face(session, face, from, at);
     }
 }
 

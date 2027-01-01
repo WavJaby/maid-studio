@@ -48,6 +48,39 @@ leg(){
   w walk 0,0
 }
 
+# `lead`: W2n's comparison instead of the gate: one route walked with the sky picture's eye not ahead, 0.5 s ahead and automatic, the stand-in
+# answering after 100, 200 and 500 ms, each leg with a stop of 5 s.
+RUNS="0:4 0.5:2 auto:2 0.5:4 auto:4 0.5:10 auto:10"
+lead_run(){
+  local s name=lead$1-$(($2 * 50))
+  stand -240 32 0
+  m "lead $1"; await "SETLEAD " $3 >/dev/null
+  session "$name"; w lag $2; run "gamemode survival"
+  for s in "0 50" "120 -50" "240 50"; do
+    set -- $1 $2 $3 $s
+    w keys jump; leg $4 9 $5 5 0 5; w keys; sleep 5
+  done
+  run "gamemode creative"; over
+}
+if [ "${1:-}" = lead ]; then
+  n=0; for r in $RUNS; do n=$((n + 1)); lead_run ${r%:*} ${r#*:} $n; done
+  rm -f "$W/lead.csv"
+  for r in $RUNS; do
+    name=lead${r%:*}-$((${r#*:} * 50)); rec=$(cygpath -m "$W/$name.rec")
+    echo "note $name $(py follow "$rec")"
+    stops=$(py stop "$rec"); echo "note $name STOP $stops"
+    python -I "$MOD/gate/w2i_shift.py" --mode box "$rec" "$(cygpath -m "$W/lead.csv")" | tr -d '\r' | grep -E 'eyes_apart|,box48,24,pixels' | sed "s/^/note $name SHIFT /"
+    verdict "$(case "$stops" in *stops=3*) [[ $stops != *[=,]-* ]] && echo 1;; esac)" "$name: after each of three stops the true eye's faces come: $stops"
+  done
+  python -I "$MOD/gate/w2i_shift.py" --mode lead --leads 0,0.35,0.5,0.6,0.75,0.9 "$(cygpath -m "$W/lead0-200.rec")" | tr -d '\r' | grep ',walking,.*px24' | sed 's/^/note SWEEP /'
+  python -I "$MOD/gate/w2i_shift.py" --mode age "$(cygpath -m "$W/lead0-200.rec")" | tr -d '\r' | grep total_pose_to_shown_150 | sed 's/^/note AGE /'
+  said "LEAD delay" | sed 's/^\[watch\]/note/'
+  px(){ sed -n "s/^$1\.rec,[0-9]*,walking,box48,24,pixels,\([^,]*\),.*/\1/p" "$W/lead.csv"; }
+  verdict "$(awk -v a="$(px lead0-200)" -v b="$(px lead0.5-200)" 'BEGIN{exit !(a != "" && b != "" && b + 0 < a + 0)}' && echo 1)" "walking, shift at 24 blocks, median px: $(px lead0-200) with no lead, $(px lead0.5-200) with 0.5 s"
+  quit; rm -rf "$GAME/saves/$WORLD"
+  [ -z "$BAD" ] && exit 0 || exit 1
+fi
+
 # --- 45 s of walking at the forest edge with jumps, three headings, turns while walking, a stop; first, since the watch side waits for this recording
 stand -240 32 0
 session walk
@@ -105,9 +138,18 @@ m "break step"; step step-off; m "break none"
 verdict "$(! le "$front" 0.05 && echo 1)" "negative control: step of 2 blocks instead of 0.25, the face in view stays: $front ($SCREEN)"
 
 # --- a face lost while nothing follows it: of the six after a move the last; give-up brings it to the eye
+# Where the eye settles a tick late one face goes twice and another follows the lost one: its `shown` passes over the lost face, which only the 15 s age
+# repairs. That is another case: tried again, told by the next face coming before the 2 s of the give-up.
 lose(){
-  stand -240 32 0; session "$1"; sleep 2; n=$(said "STANDIN dropped far" | wc -l)
-  w drop far 5; run "tp @s ~3 ~ ~"; await "STANDIN dropped far" $((n + 1)) >/dev/null; sleep 6; screen "$1"; over
+  local try n after
+  for try in 1 2 3 4; do
+    stand -240 32 0; session "$1"; sleep 2; n=$(said "STANDIN dropped far" | wc -l)
+    w drop far 5; run "tp @s ~3 ~ ~"; await "STANDIN dropped far" $((n + 1)) >/dev/null; sleep 6; screen "$1"; over
+    after=$(said "STANDIN dropped far\|STANDIN again far" | tail -1 | sed -n 's/.*after_ms=\([0-9]*\).*/\1/p')
+    [ "${after:-9999}" -lt 1900 ] || return 0
+    echo "note LOSS try $try: a face followed the lost one after $after ms"
+  done
+  SCREEN_ONE=; SCREEN="no run with the lost face as the last"
 }
 lose loss
 verdict "$([ "$SCREEN_ONE" = 1 ] && echo 1)" "a lost face is recovered, 6 s later all six of the present eye: $SCREEN"

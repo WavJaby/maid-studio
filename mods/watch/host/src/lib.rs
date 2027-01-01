@@ -3,6 +3,8 @@
 pub mod faces;
 #[path = "../../src/jpeg.rs"]
 pub mod jpeg;
+#[path = "../../src/lead.rs"]
+pub mod lead;
 #[path = "../../src/local.rs"]
 pub mod local;
 #[path = "../../src/png.rs"]
@@ -28,6 +30,10 @@ pub mod draw;
 pub mod report;
 pub mod ring;
 pub mod ring_sweep;
+/// W2m: water and glass against the sky picture.
+pub mod water;
+/// W2d: colour breakdown and palette evaluation.
+pub mod colour;
 
 impl faces::Paint for scene::Scene {
     fn light(&self, cell: u32) -> u8 {

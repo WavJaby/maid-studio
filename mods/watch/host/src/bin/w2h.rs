@@ -1,11 +1,10 @@
-//! `w2h walk BOX.scene POSES.tsv` and `w2h river BOX.scene [GLASS.scene]`: the leaf rule of the mod (`faces::Leaves`) over one dump of the world, and the
-//! water-to-see-through candidate beside it (gate/w2h.sh). `w2h ring walk|places`, `colour`, `rec`, `river-rec`: W2i (gate/w2i.sh, ring_sweep.rs). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
+//! `w2h walk BOX.scene POSES.tsv` and `w2h river BOX.scene [GLASS.scene]`: the leaf rule of the mod (`faces::Leaves`) over one dump of the world (gate/w2h.sh). `w2h ring walk|places`, `colour`, `rec`, `river-rec`: W2i (gate/w2i.sh, ring_sweep.rs). `behind`, `near`, `fit`, `recut`: W2m (gate/w2m.sh, water.rs). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
 //! per set. The finder runs one set at a time, on its own 3 threads; times are this PC's and mean something only while no game runs.
 use std::collections::HashMap;
 use std::time::Instant;
 use watch_host::candidates::{flips, leaf_states, missing, part};
 use watch_host::report::{Tally, World, timed};
-use watch_host::ring_sweep;
+use watch_host::{colour, ring_sweep, water};
 use watch_host::faces::{self, Holed, LEAF_RADII, LIMIT, Leaves, SPARE, Seen, exposed, merge, origin, within};
 use watch_host::scene::{Pose, Scene};
 
@@ -15,7 +14,6 @@ const DRAWN: usize = 8;
 /// The mod's rule run over the sets in order.
 struct Run {
     name: String,
-    blend: bool,
     /// Each set chosen as a first one.
     fresh: bool,
     leaves: Leaves,
@@ -29,7 +27,7 @@ impl Run {
     fn new(name: impl Into<String>, spare: usize) -> Self {
         let mut leaves = Leaves::default();
         leaves.spare = spare;
-        Self { name: name.into(), blend: false, fresh: false, leaves, tally: Tally::default(), before: HashMap::new(), radius: None, radii: 0.0 }
+        Self { name: name.into(), fresh: false, leaves, tally: Tally::default(), before: HashMap::new(), radius: None, radii: 0.0 }
     }
     fn say(&mut self, set: &str) {
         let mean = self.radii / self.tally.sets.max(1) as f64;
@@ -47,16 +45,10 @@ fn step(w: &World, run: &mut Run, place: &Scene, pose: &Pose, index: usize) -> V
         run.before.clear();
     }
     let had = run.leaves.clone();
-    let (mut ms, mut searches, blend) = (0.0, 0, run.blend);
+    let (mut ms, mut searches) = (0.0, 0);
     let mut search = |holed: &Holed| -> Vec<Seen> {
         searches += 1;
-        if blend {
-            // timed is the one search a version in the mod would make; the candidate here needs a second for the water faces
-            timed(&mut ms, || kinds.behind(&place.region, pose, holed));
-            kinds.seen_through(&place.region, pose, holed)
-        } else {
-            timed(&mut ms, || kinds.seen(&place.region, pose, holed))
-        }
+        timed(&mut ms, || kinds.seen(&place.region, pose, holed))
     };
     let start = Instant::now();
     let found = search(&had.holed(had.first()));
@@ -67,6 +59,7 @@ fn step(w: &World, run: &mut Run, place: &Scene, pose: &Pose, index: usize) -> V
     let seen = kinds.seen(&place.region, pose, &holed);
     let leaves = leaf_states(kinds, &place.region, &seen);
     let flipped = flips(&run.before, &leaves);
+    let marked = records.iter().filter(|r| r.blend != 0).count();
     let t = &mut run.tally;
     t.sets += 1;
     t.put("records", false, records.len() as f64);
@@ -83,11 +76,9 @@ fn step(w: &World, run: &mut Run, place: &Scene, pose: &Pose, index: usize) -> V
     t.add("cut_plants", usize::from(cut.plants > 0));
     t.add("cut_radius", usize::from(cut.radius < faces::RADIUS));
     t.add("cut_records", usize::from(cut.records > 0));
-    if blend {
-        t.put("blended", false, kinds.blended(&records) as f64);
-    }
-    let mut rows = vec![format!("ROW {index} {} records={} R={} flips={flipped} searches={searches} ms={ms:.1}", run.name, records.len(), cut.leaves)];
-    if index % DRAWN == 0 && !blend {
+    t.put("blended", false, marked as f64);
+    let mut rows = vec![format!("ROW {index} {} records={} marked={marked} R={} flips={flipped} searches={searches} ms={ms:.1}", run.name, records.len(), cut.leaves)];
+    if index % DRAWN == 0 {
         // what the search itself misses, whatever the limit cut
         let made = merge(&place.region, &seen, zero, place.dark, place);
         let truth = merge(&place.region, &exposed(&place.region, &kinds.shapes, pose, &holed), zero, place.dark, place);
@@ -121,9 +112,6 @@ fn poses(path: &str) -> Vec<Row> {
 fn walk(w: &World, rows: &[Row]) {
     let mut runs: Vec<Run> = [0, 25, 50, 100, 150, 200, 300].map(|spare| Run::new(format!("spare-{spare}"), spare)).into();
     runs.push(Run::new("rule", SPARE));
-    let mut both = Run::new("rule-blend", SPARE);
-    both.blend = true;
-    runs.push(both);
     for (i, row) in rows.iter().enumerate() {
         let place = part(&w.scene, row.pose.eye);
         for run in &mut runs {
@@ -198,42 +186,27 @@ fn places(w: &World, around: [i32; 3]) -> Vec<(&'static str, Pose)> {
     out
 }
 
-/// One dump's places at the water: the mod's set against the set seen through, both under the limit.
+/// One dump's places at the water under the mod's own search and limit.
 fn river(w: &World, set: &str, list: &[(&'static str, Pose)]) {
     let kinds = &w.kinds;
-    let mut today_t = Tally::default();
     let mut through_t = Tally::default();
-    let mut both = Run::new("rule-blend", SPARE);
-    (both.blend, both.fresh) = (true, true);
-    let mut kinds_of: HashMap<&str, [Tally; 2]> = HashMap::new();
+    let mut both = Run::new("rule", SPARE);
+    both.fresh = true;
+    let mut kinds_of: HashMap<&str, Tally> = HashMap::new();
     for (i, (kind, pose)) in list.iter().enumerate() {
         let place = part(&w.scene, pose.eye);
         let zero = origin(pose);
-        let open = kinds.seen(&place.region, pose, &Holed::ALL);
-        let now = |h: &Holed| kinds.seen(&place.region, pose, h);
-        let (now, _) = within(&place.region, &kinds.shapes, open.clone(), now, pose, place.dark, &place, LIMIT, &mut Leaves::default());
         let mut ms = 0.0;
-        timed(&mut ms, || kinds.behind(&place.region, pose, &Holed::ALL));
-        let seen = kinds.seen_through(&place.region, pose, &Holed::ALL);
+        let seen = timed(&mut ms, || kinds.seen(&place.region, pose, &Holed::ALL));
         let all = merge(&place.region, &seen, zero, place.dark, &place);
-        let through = |h: &Holed| kinds.seen_through(&place.region, pose, h);
-        let (cut_set, cut) = within(&place.region, &kinds.shapes, seen.clone(), through, pose, place.dark, &place, LIMIT, &mut Leaves::default());
-        let open_records = merge(&place.region, &open, zero, place.dark, &place);
-        // records with the blend mark today's look would carry, and the ones that the watch gets only by seeing through
-        let marked = kinds.blended(&open_records);
-        let more = all.len() as i64 - open_records.len() as i64;
-        let tallies = kinds_of.entry(*kind).or_default();
-        for t in [&mut today_t, &mut tallies[0]] {
-            t.sets += 1;
-            t.put("records", false, now.len() as f64);
-            t.put("open_records", false, open_records.len() as f64);
-            t.put("blend_marked", false, marked as f64);
-        }
-        for t in [&mut through_t, &mut tallies[1]] {
+        let search = |h: &Holed| kinds.seen(&place.region, pose, h);
+        let (cut_set, cut) = within(&place.region, &kinds.shapes, seen.clone(), search, pose, place.dark, &place, LIMIT, &mut Leaves::default());
+        let marked = all.iter().filter(|r| r.blend != 0).count();
+        let tally = kinds_of.entry(*kind).or_default();
+        for t in [&mut through_t, tally] {
             t.sets += 1;
             t.put("uncut", false, all.len() as f64);
-            t.put("more_than_open", false, more as f64);
-            t.put("blend_marked", false, kinds.blended(&all) as f64);
+            t.put("blend_marked", false, marked as f64);
             t.put("records_cut_set", false, cut_set.len() as f64);
             t.put("search_ms", false, ms);
             t.add("over_limit", usize::from(all.len() > LIMIT));
@@ -242,24 +215,21 @@ fn river(w: &World, set: &str, list: &[(&'static str, Pose)]) {
             t.add("cut_radius", usize::from(cut.radius < faces::RADIUS));
             t.add("cut_records", usize::from(cut.records > 0));
         }
-        // what lies behind, checked on the region without water against all its faces
-        let dry = kinds.dry(&place.region);
-        let behind = merge(&dry, &kinds.seen(&dry, pose, &Holed::ALL), zero, place.dark, &place);
-        let truth = merge(&dry, &exposed(&dry, &kinds.shapes, pose, &Holed::ALL), zero, place.dark, &place);
-        let [centre, worst] = missing(kinds, &w.scene.sprites, &dry, &behind, &truth, pose);
+        // what lies behind, checked without blended faces against all non-blended faces
+        let behind: Vec<_> = all.iter().copied().filter(|r| r.blend == 0).collect();
+        let truth: Vec<_> = merge(&place.region, &exposed(&place.region, &kinds.shapes, pose, &Holed::ALL), zero, place.dark, &place).into_iter().filter(|r| r.blend == 0).collect();
+        let [centre, worst] = missing(kinds, &w.scene.sprites, &place.region, &behind, &truth, pose);
         through_t.add("missing_centre", centre);
         through_t.put("missing_worst", false, worst as f64);
-        println!("ROW {set} {i} {kind} eye={:?} yaw={:.0} pitch={:.0} today={} open={} through={} marked={} behind_missing={centre}/{worst} cut={cut:?}", pose.eye.map(|v| (v * 10.0).round() / 10.0), pose.yaw, pose.pitch, now.len(), open_records.len(), all.len(), kinds.blended(&all));
+        println!("ROW {set} {i} {kind} eye={:?} yaw={:.0} pitch={:.0} records={} uncut={} marked={marked} behind_missing={centre}/{worst} cut={cut:?}", pose.eye.map(|v| (v * 10.0).round() / 10.0), pose.yaw, pose.pitch, cut_set.len(), all.len());
         step(w, &mut both, &place, pose, i).iter().for_each(|r| println!("{r} {set} {kind}"));
     }
-    today_t.say(set, "today");
     through_t.say(set, "through");
     both.say(set);
     let mut names: Vec<_> = kinds_of.keys().copied().collect();
     names.sort_unstable();
     for name in names {
-        kinds_of[name][0].say(set, &format!("today:{name}"));
-        kinds_of[name][1].say(set, &format!("through:{name}"));
+        kinds_of[name].say(set, &format!("through:{name}"));
     }
 }
 
@@ -273,6 +243,16 @@ fn main() {
         ("colour", _) => return ring_sweep::colour(arg(1)),
         ("rec", _) => return ring_sweep::rec(arg(1), arg(2), arg(3)),
         ("river-rec", _) => return ring_sweep::river(arg(1), arg(2)),
+        // W2m (water.rs)
+        ("fit", _) => return water::fit(arg(1), arg(2), arg(3)),
+        ("recut", _) => return water::recut(arg(1), arg(2), arg(3)),
+        ("behind", _) => return water::behind(arg(1), arg(2), arg(3), args.get(4).map_or(1, |v| v.parse().expect("every"))),
+        ("near", _) => return water::near(arg(1), arg(2), arg(3), arg(4)),
+        // W2d (colour.rs)
+        ("w2d-river", _) => return colour::river_step1(arg(1), arg(2)),
+        ("w2d-w2i", _) => return colour::w2i_step1(arg(1)),
+        ("w2d-diag", _) => return colour::diag(arg(1), arg(2), arg(3), arg(4)),
+        ("w2d-compare", _) => return colour::compare(arg(1), arg(2), arg(3), arg(4)),
         _ => {}
     }
     let w = World::read(&args[1]);

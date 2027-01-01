@@ -4,6 +4,7 @@ use crate::stats;
 use crate::wire::{CUBE, FACE_SIDE};
 use std::any::Any;
 use std::sync::Mutex;
+use std::time::Duration;
 #[cfg(watch_probe)]
 use std::time::Instant;
 
@@ -44,6 +45,20 @@ struct Camera {
     cube: Option<Capture>,
     /// Number of the last face asked for: a picture of an abandoned one finds no capture of its number.
     cubes: u32,
+    /// W2m: faces to capture again into files, next one last.
+    #[cfg(watch_probe)]
+    again: Vec<Again>,
+    #[cfg(watch_probe)]
+    again_left: usize,
+}
+
+/// W2m: a face from a recorded eye with the near plane `near` blocks ahead of it (0: the game's own), its JPEG into `out`.
+#[cfg(watch_probe)]
+struct Again {
+    eye: [f64; 3],
+    face: usize,
+    near: f32,
+    out: String,
 }
 
 /// The view of one face of the cube from one eye point, then encoded away from the game.
@@ -51,11 +66,15 @@ struct Capture {
     number: u32,
     session: u32,
     eye: [f64; 3],
+    /// When the eye was fixed, on the link's clock.
+    at: Duration,
     face: usize,
     /// Its view was asked of this frame; drawn; its picture came.
     asked: bool,
     drawn: bool,
     read: bool,
+    #[cfg(watch_probe)]
+    again: Option<(f32, String)>,
 }
 
 static CAMERA: Mutex<Camera> = Mutex::new(Camera {
@@ -74,6 +93,10 @@ static CAMERA: Mutex<Camera> = Mutex::new(Camera {
     drew: false,
     cube: None,
     cubes: 0,
+    #[cfg(watch_probe)]
+    again: Vec::new(),
+    #[cfg(watch_probe)]
+    again_left: 0,
 });
 
 fn camera() -> std::sync::MutexGuard<'static, Camera> {
@@ -94,18 +117,32 @@ pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
-/// The face for the session from where the eye is at the next frame, unless a capture is under way for it.
-pub fn capture_face(session: u32, face: u8) {
+/// The face for the session from `from`, else from where the last frame's eye was, unless a capture is under way for it.
+pub fn capture_face(session: u32, face: u8, from: Option<[f64; 3]>, at: Duration) {
     let mut c = camera();
     let Some((eye, ..)) = c.pose else { return };
     if c.cube.as_ref().is_none_or(|cube| cube.session != session) {
         c.cubes += 1;
-        c.cube = Some(Capture { number: c.cubes, session, eye, face: usize::from(face), asked: false, drawn: false, read: false });
+        let eye = from.unwrap_or(eye);
+        c.cube = Some(Capture {
+            number: c.cubes,
+            session,
+            eye,
+            at,
+            face: usize::from(face),
+            asked: false,
+            drawn: false,
+            read: false,
+            #[cfg(watch_probe)]
+            again: None,
+        });
     }
 }
 
 pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
     let mut c = camera();
+    #[cfg(watch_probe)]
+    next_again(&mut c);
     if let Some(cube) = c.cube.as_mut().filter(|cube| !cube.drawn) {
         cube.asked = true;
         let (eye, [yaw, pitch]) = (cube.eye, FACES[cube.face]);
@@ -116,6 +153,56 @@ pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
         return Some((eye, yaw, pitch, 90.0, FACE_SIDE as u32));
     }
     c.pose.filter(|_| c.on).map(|(eye, yaw, pitch)| (eye, yaw, pitch, 70.0, 240))
+}
+
+#[cfg(watch_probe)]
+fn next_again(c: &mut Camera) {
+    if c.cube.is_some() {
+        return;
+    }
+    if let Some(a) = c.again.pop() {
+        c.cubes += 1;
+        c.cube = Some(Capture { number: c.cubes, session: 0, eye: a.eye, at: Duration::ZERO, face: a.face, asked: false, drawn: false, read: false, again: Some((a.near, a.out)) });
+    }
+}
+
+/// W2m: `LIST`, a line `x y z face near out` for each face to capture again.
+#[cfg(watch_probe)]
+pub fn recapture(list: &str) {
+    let Ok(text) = std::fs::read_to_string(list) else {
+        say!("RECAPTURE no list {list}");
+        return;
+    };
+    let mut again: Vec<Again> = text
+        .lines()
+        .filter_map(|l| {
+            let mut w = l.splitn(6, ' ');
+            let mut number = || w.next()?.parse::<f64>().ok();
+            let eye = [number()?, number()?, number()?];
+            let face = w.next()?.parse().ok().filter(|f| *f < CUBE)?;
+            let near = w.next()?.parse().ok()?;
+            Some(Again { eye, face, near, out: w.next()?.to_owned() })
+        })
+        .collect();
+    again.reverse();
+    let mut c = camera();
+    c.again_left = again.len();
+    c.again = again;
+    say!("RECAPTURE faces={}", c.again_left);
+}
+
+/// W2m: the near plane of the face asked of this frame, where it is not the game's own: points `near` blocks or more ahead of the eye are drawn.
+/// Of the six faces together this leaves out the cube of half side `near` about the eye.
+#[cfg(watch_probe)]
+pub fn view_clip() -> Option<[f64; 4]> {
+    let c = camera();
+    let cube = c.cube.as_ref().filter(|cube| cube.asked)?;
+    let near = f64::from(cube.again.as_ref()?.0);
+    let [yaw, pitch] = FACES[cube.face].map(|v| f64::from(v).to_radians());
+    // the game's look, whole steps at the six faces
+    let ahead = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()].map(f64::round);
+    let d = -(0..3).map(|i| ahead[i] * cube.eye[i]).sum::<f64>() - near;
+    (near > 0.0).then_some([ahead[0], ahead[1], ahead[2], d])
 }
 
 /// Whether the frame now ending drew a face of a cube.
@@ -232,9 +319,26 @@ fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
     #[cfg(watch_probe)]
     say!("CUBE face={face} bytes={} encode_ms={:.2}", jpeg.len(), start.elapsed().as_secs_f64() * 1000.0);
     let cube = camera().cube.take_if(|cube| cube.number == number);
+    #[cfg(watch_probe)]
+    let cube = cube.and_then(|cube| written(cube, &jpeg));
     if let Some(cube) = cube.filter(|_| !jpeg.is_empty()) {
-        crate::link::put_face(cube.session, cube.eye, face as u8, jpeg);
+        crate::link::put_face(cube.session, cube.eye, cube.at, face as u8, jpeg);
     }
+}
+
+/// W2m: a face captured again goes to its file; any other is handed back.
+#[cfg(watch_probe)]
+fn written(cube: Capture, jpeg: &[u8]) -> Option<Capture> {
+    let Some((_, out)) = &cube.again else { return Some(cube) };
+    if let Err(e) = std::fs::write(out, jpeg) {
+        say!("RECAPTURE write failed {out}: {e}");
+    }
+    let mut c = camera();
+    c.again_left -= 1;
+    if c.again_left == 0 {
+        say!("RECAPTURE done");
+    }
+    None
 }
 
 #[cfg(watch_probe)]

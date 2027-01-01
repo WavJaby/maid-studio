@@ -128,6 +128,7 @@ fn command(host: &mut dyn ClientHost, line: &str) {
     match name {
         "view" => camera::switch(rest != "off"),
         "save" => camera::save_next(rest.into()),
+        "recapture" => camera::recapture(rest),
         // the rule of the cube switched off, to show that the gate's check can fail; `break none` for none
         "break" => link::break_rule(rest),
         // off switches the watchdog off, to show that the gate's check can fail
@@ -165,6 +166,15 @@ fn command(host: &mut dyn ClientHost, line: &str) {
         "remote" => {
             host.set_setting(link::MOD, link::REMOTE, if rest == "on" { "true" } else { "false" });
             say!("REMOTE {:?}", host.setting_bool(link::REMOTE));
+        }
+        // `auto`, or the seconds
+        "lead" => {
+            let auto = rest == "auto";
+            host.set_setting(link::MOD, link::LEAD_AUTO, if auto { "true" } else { "false" });
+            if !auto {
+                host.set_setting(link::MOD, link::LEAD, rest);
+            }
+            say!("SETLEAD auto={:?} seconds={:?}", host.setting_bool(link::LEAD_AUTO), host.setting_f64(link::LEAD));
         }
         // PATH [CLOSE CODE]: before the permission is on
         "standin" => {

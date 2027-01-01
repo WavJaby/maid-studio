@@ -1,7 +1,7 @@
 //! Finding and merging on small made-up places whose answer can be counted by hand.
-use watch_host::faces::{Holed, LEAF_RADII, Leaves, Limit, Paint, REACH, Record, Seen, merge, visible, within};
+use watch_host::faces::{Holed, LEAF_RADII, LIMIT, Leaves, Limit, Paint, RADIUS, REACH, Record, Seen, merge, visible, within};
 use watch_host::scene::{Pose, Quad, Region, Scene, Sprite, State};
-use watch_host::shapes::{FALLING, Model, RISING, Shapes};
+use watch_host::shapes::{BLEND_GLASS, BLEND_WATER, FALLING, Model, RISING, Shapes};
 use watch_host::textures::{HOLE, Palette, compose};
 use std::collections::HashSet;
 
@@ -39,6 +39,9 @@ const WATER: u16 = 5;
 const GLASS: u16 = 6;
 const CHEST: u16 = 7;
 const FLOWING: u16 = 8;
+const STAINED: u16 = 9;
+const STAINED_PANE: u16 = 10;
+const TINTED: u16 = 11;
 
 /// One without holes, one with a hole in its first pixel.
 fn sprites() -> Vec<Sprite> {
@@ -62,6 +65,9 @@ fn states() -> Vec<State> {
         state("minecraft:glass", cuboid([0.0; 3], [16.0; 3], false)),
         state("minecraft:chest[facing=north,type=single,waterlogged=false]", vec![]),
         state("minecraft:water[level=4]", vec![]),
+        state("minecraft:red_stained_glass", cuboid([0.0; 3], [16.0; 3], true)),
+        state("minecraft:blue_stained_glass_pane[east=false,north=false,south=false,waterlogged=false,west=false]", cuboid([7.0, 0.0, 7.0], [9.0, 16.0, 9.0], true)),
+        state("minecraft:tinted_glass", cuboid([0.0; 3], [16.0; 3], true)),
     ]
 }
 
@@ -290,4 +296,184 @@ fn a_dump_reads_back_as_written() {
     let mut bytes = Vec::new();
     scene.write(&mut bytes).unwrap();
     assert_eq!(Scene::read(&mut bytes.as_slice()).unwrap(), scene);
+}
+
+#[test]
+fn blend_marks_water_and_all_stained_glass_and_leaves_plain_and_tinted_zero() {
+    let (region, shapes, pose) = place(|p| match p {
+        [-2, -1, 4] => WATER,
+        [-1, 0, 4] => STAINED,
+        [0, 0, 4] => STAINED_PANE,
+        [1, 0, 4] => GLASS,
+        [2, 0, 4] => TINTED,
+        [_, -2, _] => STONE,
+        _ => AIR,
+    });
+    // plain glass stays cut-out (holes), tinted glass stays opaque (covers all 6, solid 16)
+    assert!(shapes.models[GLASS as usize].faces.iter().all(|f| f.holes && f.blend == 0));
+    assert!(shapes.models[TINTED as usize].covers == [true; 6] && shapes.models[TINTED as usize].solid == 16);
+    assert!(shapes.models[TINTED as usize].faces.iter().all(|f| !f.holes && f.blend == 0));
+    assert!(shapes.models[STAINED as usize].covers == [false; 6] && shapes.models[STAINED as usize].solid == 0 && shapes.models[STAINED as usize].merges);
+
+    let seen = visible(&region, &shapes, &pose, &Holed::ALL);
+    let blend_of = |cell: [i32; 3]| -> Vec<u8> {
+        let one: Vec<Seen> = seen.iter().copied().filter(|s| region.position(s.cell as usize) == cell).collect();
+        merge(&region, &one, [0; 3], 0, &Day).into_iter().map(|r| r.bytes(0)[11]).collect()
+    };
+    assert!(!blend_of([-2, -1, 4]).is_empty() && blend_of([-2, -1, 4]).iter().all(|&b| b == BLEND_WATER));
+    assert!(!blend_of([-1, 0, 4]).is_empty() && blend_of([-1, 0, 4]).iter().all(|&b| b == BLEND_GLASS));
+    assert!(!blend_of([0, 0, 4]).is_empty() && blend_of([0, 0, 4]).iter().all(|&b| b == BLEND_GLASS));
+    assert!(!blend_of([1, 0, 4]).is_empty() && blend_of([1, 0, 4]).iter().all(|&b| b == 0));
+    assert!(!blend_of([2, 0, 4]).is_empty() && blend_of([2, 0, 4]).iter().all(|&b| b == 0));
+
+    // all 16 colours of stained glass and pane get 3; plain glass pane gets 0
+    let mut all = Shapes::new([0; 2]);
+    let colours = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black"];
+    for c in colours {
+        for suffix in ["_stained_glass", "_stained_glass_pane"] {
+            let idx = all.models.len();
+            all.add(&State { name: format!("minecraft:{c}{suffix}"), quads: cuboid([0.0; 3], [16.0; 3], true) }, &sprites());
+            assert!(all.models[idx].faces.iter().all(|f| f.blend == BLEND_GLASS), "{c}{suffix}");
+        }
+    }
+    let plain_pane = all.models.len();
+    all.add(&State { name: "minecraft:glass_pane[north=true]".into(), quads: cuboid([7.0, 0.0, 0.0], [9.0, 16.0, 9.0], false) }, &sprites());
+    assert!(all.models[plain_pane].faces.iter().all(|f| f.blend == 0));
+}
+
+#[test]
+fn ground_under_water_and_wall_behind_stained_glass_are_seen_without_inner_water_faces() {
+    // 2-deep water pool over stone bed, stained glass wall (2 blocks thick) before stone wall, and a water face behind another water face
+    let (region, shapes, mut pose) = place(|[x, y, z]| match (x, y, z) {
+        (_, y, _) if y < -4 => STONE,
+        (x, y, z) if (-3..=3).contains(&x) && (-4..=-2).contains(&y) && (2..=7).contains(&z) => WATER,
+        (_, y, _) if y < -1 => STONE,
+        // water curtain at z=4, another water block behind it at z=7 (above the pool, not touching it)
+        (x, 0, 4) if (-1..=1).contains(&x) => WATER,
+        (0, 0, 7) => WATER,
+        // 2-thick stained glass at z=9..=10 before a stone wall at z=12
+        (x, y, z) if (-2..=2).contains(&x) && (0..=2).contains(&y) && (9..=10).contains(&z) => STAINED,
+        (x, y, 12) if (-2..=2).contains(&x) && (0..=2).contains(&y) => STONE,
+        _ => AIR,
+    });
+    pose.pitch = 20.0;
+    let seen = visible(&region, &shapes, &pose, &Holed::ALL);
+    // stone riverbed under water is seen
+    assert!(seen.iter().any(|s| region.position(s.cell as usize) == [0, -5, 4] && s.face.side == 1));
+    // stone wall behind stained glass is seen
+    assert!(seen.iter().any(|s| region.position(s.cell as usize) == [0, 1, 12] && s.face.side == 2));
+    // no faces between water cells (internal side or horizontal faces of the pool)
+    let inner_water = seen.iter().any(|s| {
+        let p = region.position(s.cell as usize);
+        region.cells[s.cell as usize] == WATER && (2..=7).contains(&p[2]) && (-4..=-2).contains(&p[1]) && (s.face.side != 1 || p[1] != -2)
+    });
+    assert!(!inner_water, "no internal faces between water cells");
+    // no face between adjacent stained glass of the same colour
+    assert!(seen.iter().all(|s| !(region.position(s.cell as usize) == [0, 1, 9] && s.face.side == 3)));
+    // water face behind another water surface is seen (prototype flaw avoided)
+    assert!(seen.iter().any(|s| region.position(s.cell as usize) == [0, 0, 7] && s.face.blend == BLEND_WATER));
+}
+
+#[test]
+fn the_limit_of_1500_holds_with_a_river_in_view_and_cuts_leaves_then_plants_first() {
+    // river channel in front, checkerboard of leaves and plants above so uncut records exceed 1,500
+    let (region, shapes, mut pose) = place(|[x, y, z]| {
+        if y < -3 {
+            STONE
+        } else if y < -1 && (-6..=6).contains(&x) && (2..=22).contains(&z) {
+            WATER
+        } else if y < -1 {
+            STONE
+        } else if y == -1 && (2..=22).contains(&z) && (x + z).rem_euclid(2) == 0 && x.abs() > 6 {
+            PLANT
+        } else if (2..=5).contains(&y) && (10..=22).contains(&z) && (-12..=12).contains(&x) && (x + y + z).rem_euclid(2) == 0 {
+            LEAVES
+        } else {
+            AIR
+        }
+    });
+    pose.pitch = 10.0;
+    let search = |h: &Holed| visible(&region, &shapes, &pose, h);
+    let open = search(&Holed::ALL);
+    let uncut = merge(&region, &open, [0; 3], 0, &Day);
+    assert!(uncut.len() > LIMIT, "test scene must exceed 1,500 uncut (got {})", uncut.len());
+    assert!(uncut.iter().any(|r| r.blend == BLEND_WATER), "river must be in view");
+    let mut leaves = Leaves::default();
+    let (records, cut) = within(&region, &shapes, open, search, &pose, 0, &Day, LIMIT, &mut leaves);
+    assert!(records.len() <= LIMIT);
+    // leaves turn solid first before plants, radius or records are cut
+    assert!(cut.leaves < RADIUS, "far leaves turn solid first: {cut:?}");
+    assert_eq!((cut.plants, cut.radius, cut.records), (0, RADIUS, 0), "only leaves needed to be cut here: {cut:?}");
+}
+
+#[test]
+fn fluid_faces_take_the_max_of_their_cell_and_the_cell_above_or_below() {
+    struct Map(std::collections::HashMap<[i32; 3], u8>, Region);
+    impl Paint for Map {
+        fn light(&self, cell: u32) -> u8 {
+            self.0.get(&self.1.position(cell as usize)).copied().unwrap_or(0)
+        }
+        fn tint(&self, _: u32, _: i32) -> u32 {
+            0x3f_76e4
+        }
+    }
+    // Floating water at [0, 0, 4] so top (side 1), north side (side 2) and bottom (side 0) are all open.
+    let (region, shapes, mut pose) = place(|p| if p == [0, 0, 4] { WATER } else { AIR });
+    pose.eye = [0.5, 0.5, 0.5];
+    let seen: Vec<Seen> = visible(&region, &shapes, &pose, &Holed::ALL)
+        .into_iter()
+        .filter(|s| region.position(s.cell as usize) == [0, 0, 4])
+        .collect();
+    let by_side = |side: u8| seen.iter().find(|s| s.face.side == side).copied().expect("fluid face");
+    let (top, side, bottom) = (by_side(1), by_side(2), by_side(0));
+
+    // Open sky: cell has sky 14 (0xe0), cell above has sky 15 (0xf0) -> top and side take max = 15 (level 0, not 1).
+    let open = Map([([0, 0, 4], 0xe0), ([0, 1, 4], 0xf0)].into(), region.clone());
+    assert_eq!(top.light(&open), 0xf0);
+    assert_eq!(side.light(&open), 0xf0);
+    let recs = merge(&region, &[top], [0; 3], 0, &open);
+    assert_eq!(recs[0].light, 0);
+
+    // Under a ceiling: cell has block light 12 (0x0c), cell above is dark (0x00) -> max keeps 0x0c.
+    let roof = Map([([0, 0, 4], 0x0c), ([0, 1, 4], 0x00)].into(), region.clone());
+    assert_eq!(top.light(&roof), 0x0c);
+    assert_eq!(side.light(&roof), 0x0c);
+
+    // Underside takes max(cell - UP, cell) per channel.
+    let under = Map([([0, 0, 4], 0x2a), ([0, -1, 4], 0xf4)].into(), region.clone());
+    assert_eq!(bottom.light(&under), 0xfa);
+
+    // Found::wants requests both cell and neighbour so Paints holds both cells.
+    let (lit, _) = watch_host::set::Found { seen, ms: 0.0 }.wants();
+    let want: HashSet<[i32; 3]> = lit.into_iter().map(|i| region.position(i as usize)).collect();
+    assert!(want.contains(&[0, 0, 4]) && want.contains(&[0, 1, 4]) && want.contains(&[0, -1, 4]));
+}
+
+#[test]
+fn palette_levels_round_to_nearest_rgb565_and_clamp_at_the_top() {
+    let palette = Palette::new([([0, 0, 0], 1), ([15, 7, 15], 1), ([255, 255, 255], 1)]);
+    let levels = palette.levels();
+    let at = |rgb: [u8; 3]| levels[0][palette.index(rgb) as usize];
+    // Top clamps to 31/63/31 (0xffff) with no overflow across channels.
+    assert_eq!(at([255, 255, 255]), 0xffff);
+    assert_eq!(at([0, 0, 0]), 0x0000);
+    // [15, 7, 15] rounds to (2, 2, 2) in 5/6/5 instead of truncating to (1, 1, 1).
+    assert_eq!(at([15, 7, 15]), (2 << 11) | (2 << 5) | 2);
+}
+
+#[test]
+fn palette_spread_tints_keeps_rare_hues_among_many_greens() {
+    let mut shapes = Shapes::new([0; 2]);
+    let sprites = sprites();
+    states().iter().for_each(|s| shapes.add(s, &sprites));
+    // 300 green tints plus lily pad (0x208030) and water (0x3f76e4): integer-sort stride used to skip water.
+    let mut tints: Vec<u32> = (0..300u32).map(|i| 0x55_743b + (i / 16) * 0x01_0000 + (i % 16) * 0x00_0100).collect();
+    tints.push(0x20_8030);
+    tints.push(0x3f_76e4);
+    let pal = watch_host::set::palette(&shapes, &sprites, &tints);
+    // Water sprite is 90 gray tinted by 0x3f76e4 -> [22, 41, 80].
+    let target = [22u8, 41, 80];
+    let got = pal.colours[pal.index(target) as usize];
+    let err: i32 = (0..3).map(|k| (i32::from(got[k]) - i32::from(target[k])).abs()).sum();
+    assert!(err <= 15, "water colour missed: target={target:?} got={got:?} L1_sum={err}");
 }
