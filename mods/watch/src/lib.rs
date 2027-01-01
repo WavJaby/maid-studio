@@ -34,6 +34,8 @@ mod wire;
 mod world;
 
 // public: the mixin helpers call them from inside the game
+#[cfg(watch_probe)]
+pub use camera::view_clip;
 pub use camera::{Shot, VIEW_ID, after_submit, arrived, begin_shot, end_shot, format, free_buffer, set_poll, unreadable, view_request};
 pub use scene::Quad;
 pub use world::{quads, wants_quads};

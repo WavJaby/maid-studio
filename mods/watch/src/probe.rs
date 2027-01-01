@@ -128,6 +128,7 @@ fn command(host: &mut dyn ClientHost, line: &str) {
     match name {
         "view" => camera::switch(rest != "off"),
         "save" => camera::save_next(rest.into()),
+        "recapture" => camera::recapture(rest),
         // the rule of the cube switched off, to show that the gate's check can fail; `break none` for none
         "break" => link::break_rule(rest),
         // off switches the watchdog off, to show that the gate's check can fail

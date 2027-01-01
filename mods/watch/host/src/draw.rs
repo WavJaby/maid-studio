@@ -48,7 +48,12 @@ pub fn draw(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256]; 8], 
 }
 
 /// `view`: the picture's side and half its angle, degrees.
-pub fn draw_view(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256]; 8], origin: [i32; 3], pose: &Pose, (side, half_view): (usize, f32)) -> Picture {
+pub fn draw_view(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256]; 8], origin: [i32; 3], pose: &Pose, view: (usize, f32)) -> Picture {
+    draw_near(records, textures, levels, origin, pose, view, 0.0)
+}
+
+/// `draw_view` with a near plane `near` blocks ahead: nothing closer along the look is drawn.
+pub fn draw_near(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256]; 8], origin: [i32; 3], pose: &Pose, (side, half_view): (usize, f32), near: f32) -> Picture {
     let swap = |v: [f32; 3]| [v[0], v[2], v[1]];
     let eye = swap(std::array::from_fn(|i| ((pose.eye[i] - f64::from(origin[i])) * 16.0) as f32));
     let [f, r, u] = basis(pose.yaw, pose.pitch).map(swap);
@@ -100,7 +105,7 @@ pub fn draw_view(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256];
                 // the plane: p[axis] - slope * p[a] = const
                 let t = (q.at[axis] - slope * q.at[a] - eye[axis] + slope * eye[a]) / (ray[axis] - slope * ray[a]);
                 let i = y * side + x;
-                if !(t > 0.0 && t < out.depth[i]) {
+                if !(t > 0.0 && t >= near * 16.0 && t < out.depth[i]) {
                     continue;
                 }
                 let (pu, pv) = (eye[a] + ray[a] * t - q.at[a], eye[b] + ray[b] * t - q.at[b]);
