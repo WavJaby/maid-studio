@@ -8,16 +8,9 @@ ITEM=w1
 . "$ROOT/mods/watch/gate/lib.sh"
 begin "${1:-}"
 
-# four far pictures (336 x 336, 88.9 degrees) for a later size measurement (.tmp/watch-probe/far/): no entities, no hand, no HUD
-FAR=$ROOT/.tmp/watch-probe/far; mkdir -p "$FAR"; rm -f "$FAR"/*.png
-far(){
-  local p; p=$(cygpath -m "$FAR/$1.png")
-  run "kill @e[type=!minecraft:player]"; sleep 3; m "view wide"; sleep 2; m "save $p"; await "saved $p" >/dev/null; m "view off"
-}
 # forest: birch
 stand -240 32 0
 picture forest-birch
-far forest; m "view on"
 for i in 1 2 3 4 5; do
   m "view off"; sleep 2; measure "off$i"
   m "view on"; sleep 2; measure "on$i"
@@ -31,11 +24,6 @@ picture village
 m "blocks village"; await "BLOCKS village radius=24 shape=cube" >/dev/null; said "BLOCKS village" | sed 's/^\[watch\] /note /'
 m "view off"
 
-run "tp @s -240 151 32 0 10"; settle 3; far village
-# inside the first house
-run "tp @s -252.5 151 43.5 0 10"; settle 3; far indoors
-run "tp @s -400 160 40 0 10"; settle 10; run "fill -432 149 24 -368 149 88 minecraft:grass_block"; run "tp @s -399.5 150 26 0 5"; settle 6; far plain
-run "tp @s -240 151 32 0 10"; settle 8
 
 # copy of the blocks kept current by the hooks? changes by command, by the server's own ticks and by the player
 m "keep"; await "CACHE kept" >/dev/null

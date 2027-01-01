@@ -8,6 +8,7 @@ description = "The game-free modules of mods/watch with their tests, a software 
 
 [dependencies]
 tungstenite = "0.30"
+jpeg-encoder = "0.7.1"
 
 [profile.dev]
 opt-level = 2

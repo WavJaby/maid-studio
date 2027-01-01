@@ -20,7 +20,7 @@ standin(){ STANDINS=$((STANDINS + 1)); m "standin $(cygpath -m "$W/$1.rec") ${2:
 # nth line of the mod starting with $1 that has not been seen yet
 next(){ local n; n=$(said "$1" | wc -l); m "$2"; await "$1" $((n + 1)) "${3:-30}"; }
 
-# --- a standing player: hello -> world, textures, faces; then the far picture
+# --- a standing player: hello -> world, textures, faces; then the cube
 stand -240 32 0
 measure frame-off 8
 standin stand
@@ -29,7 +29,7 @@ await "STANDIN sign-in ok=true" >/dev/null
 line=$(await "STANDIN first set" 1 60)
 ms=$(echo "$line" | field after_ms); bytes=$(echo "$line" | field bytes)
 verdict "$([ "${ms:-99999}" -le 5000 ] && echo 1)" "hello to the last byte of the first set: $ms ms, $bytes bytes at 150 KB/s"
-await "STANDIN far 1" 1 40 >/dev/null
+await "STANDIN face=.* rounds=1 " 1 40 >/dev/null
 next "STANDIN stand-start" "watch report stand-start" >/dev/null
 measure frame-on 8
 line=$(next "STANDIN stand " "watch report stand"); echo "note ${line#\[watch\] STANDIN }"
@@ -119,15 +119,12 @@ verdict "$([ $ok = 1 ] && state | grep -q 'running=true' && echo 1)" "coming bac
 m "release off"; quiet; sleep 1.5; broke=0; still || broke=1; m "release on"; w walk 0,0; w silent off; sleep 1
 verdict $broke "negative control: release rule off, the same silence leaves the keys down"
 
-# far picture after a turn
-next "STANDIN look-far" "watch report look-far" >/dev/null; n=$(said "STANDIN far" | wc -l); w look 120,0; ok=0; await "STANDIN far" $((n + 1)) 15 >/dev/null && ok=1
-verdict $ok "a turn of 120 degrees brings a new far picture"
-w look 0,0; sleep 3
-# a set and a far picture taken without a `shown`
+# a set and a face taken without a `shown`
 w drop set; w walk 1,0; line=$(await "STANDIN dropped set" 1 10); w walk 0,0; line=$(await "STANDIN again set" 1 10); ms=$(echo "$line" | field after_ms)
 verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a set not shown goes again as a new one after $ms ms"
-sleep 3; w drop far; w look -120,0; line=$(await "STANDIN dropped far" 1 15); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
-verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a far picture not shown is drawn again after $ms ms"
+# the next round is due by the age of the last
+sleep 3; w drop far; line=$(await "STANDIN dropped far" 1 25); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
+verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a face not shown goes again after $ms ms"
 w look 0,0; sleep 3
 # bytes a second by type, standing and walking
 home; next "STANDIN x" "watch report x" >/dev/null; sleep 10; line=$(next "STANDIN stand-flat" "watch report stand-flat"); echo "note ${line#\[watch\] STANDIN }"

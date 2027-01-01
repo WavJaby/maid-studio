@@ -22,8 +22,12 @@ pub const SHOWN: u8 = 132;
 
 /// Bytes of a texture in `textures`: slot and indices.
 pub const TEXTURE: usize = 257;
-/// Side of the far picture.
-pub const FAR_SIDE: usize = 336;
+/// Side of one face of the far cube; the watch may ask for padding to a multiple of 16: here only.
+pub const FACE_SIDE: usize = 344;
+/// Largest JPEG of a face the watch takes.
+pub const FACE_MAX: usize = 65_536;
+/// Faces of the cube: 0-3 = wire yaw 0, 90, 180, 270; 4 up (top edge to wire yaw 180), 5 down (top edge to wire yaw 0).
+pub const CUBE: usize = 6;
 
 /// A look in the game's degrees.
 pub type Look = [f32; 2];
@@ -127,15 +131,11 @@ pub fn pose(p: &Pose) -> Vec<u8> {
     w.done()
 }
 
-/// Whole rows of a far picture from `row` on, as its own QOI565 stream.
-pub fn far(id: u32, centre: Look, row: u16, rows: u16, pixels: &[u8]) -> Vec<u8> {
-    let mut w = Writer::new(FAR, 12 + pixels.len());
-    w.put(id.to_le_bytes());
-    for v in look(centre) {
-        w.put(v.to_le_bytes());
-    }
-    w.put(row.to_le_bytes()).put(rows.to_le_bytes());
-    w.0.extend_from_slice(pixels);
+/// One piece of a face's JPEG: `offset` of `total` bytes. `round` is the same for the six faces of one cube, `id` new with every send.
+pub fn far(id: u32, face: u8, round: u8, offset: u32, total: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut w = Writer::new(FAR, 14 + bytes.len());
+    w.put(id.to_le_bytes()).put([face, round]).put(offset.to_le_bytes()).put(total.to_le_bytes());
+    w.0.extend_from_slice(bytes);
     w.done()
 }
 
@@ -240,5 +240,67 @@ pub mod watch {
         let mut w = Writer::new(SHOWN, 13);
         w.put(session.to_le_bytes()).put(set.to_le_bytes()).put(far.to_le_bytes()).put([frame_ms]);
         w.done()
+    }
+
+    /// A face taken in by the watch: answer with `shown` of this id; `jpeg` is None for a face of a round already whole (not stored).
+    #[derive(Debug, PartialEq)]
+    pub struct Taken {
+        pub id: u32,
+        pub face: u8,
+        pub round: u8,
+        pub jpeg: Option<Vec<u8>>,
+    }
+
+    /// The watch's cube: pieces in order of one id, six faces of one round make a set.
+    #[derive(Default)]
+    pub struct Cube {
+        /// Id, face, round, total and the bytes so far.
+        piece: Option<(u32, u8, u8, u32, Vec<u8>)>,
+        /// Round of the set being built, its faces (bit each), and the last whole one.
+        round: Option<u8>,
+        held: u8,
+        pub whole: Option<u8>,
+        /// Rounds made whole, and sets dropped unfinished.
+        pub rounds: u32,
+        pub dropped: u32,
+    }
+
+    impl Cube {
+        /// A `far` message; Err: a piece out of order or a value the format forbids.
+        pub fn take(&mut self, m: &[u8]) -> Result<Option<Taken>, &'static str> {
+            let body = m.get(HEADER + 1..).filter(|b| b.len() > 14).ok_or("short")?;
+            let u32_at = |at: usize| u32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]]);
+            let (id, face, round, offset, total, bytes) = (u32_at(0), body[4], body[5], u32_at(6), u32_at(10), &body[14..]);
+            if usize::from(face) >= CUBE || total == 0 || total as usize > FACE_MAX || bytes.len() > 8 * 1024 {
+                return Err("value");
+            }
+            if offset == 0 {
+                self.piece = Some((id, face, round, total, Vec::new()));
+            }
+            let Some((i, f, r, t, held)) = self.piece.as_mut() else { return Err("no start") };
+            if (*i, *f, *r, *t) != (id, face, round, total) || held.len() != offset as usize || held.len() + bytes.len() > total as usize {
+                return Err("order");
+            }
+            held.extend_from_slice(bytes);
+            if held.len() < total as usize {
+                return Ok(None);
+            }
+            let jpeg = self.piece.take().map(|p| p.4);
+            if self.whole == Some(round) {
+                return Ok(Some(Taken { id, face, round, jpeg: None }));
+            }
+            if self.round != Some(round) {
+                if self.held != 0 {
+                    self.dropped += 1;
+                }
+                (self.round, self.held) = (Some(round), 0);
+            }
+            self.held |= 1 << face;
+            if self.held == (1 << CUBE) - 1 {
+                (self.whole, self.round, self.held) = (Some(round), None, 0);
+                self.rounds += 1;
+            }
+            Ok(Some(Taken { id, face, round, jpeg }))
+        }
     }
 }

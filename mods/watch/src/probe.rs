@@ -126,8 +126,12 @@ fn command(host: &mut dyn ClientHost, line: &str) {
     say!("command {line}");
     let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
     match name {
-        "view" => camera::switch(rest != "off", rest == "wide"),
+        "view" => camera::switch(rest != "off"),
         "save" => camera::save_next(rest.into()),
+        // off: the faces of a cube in the wire's order, to show that the gate's check can fail
+        "order" => link::plain_order(rest == "off"),
+        // off: no cube after the first, the same
+        "refresh" => link::no_refresh(rest == "off"),
         // off switches the watchdog off, to show that the gate's check can fail
         "release" => probe().keep = rest != "on",
         "list" => LIST_OFF.store(rest != "on", Relaxed),

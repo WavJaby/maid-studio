@@ -42,12 +42,17 @@ pub struct Picture {
 
 /// `origin`: the block the records count from. `textures`: 256 palette indices each. `levels`: 8 palettes of RGB565.
 pub fn draw(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256]; 8], origin: [i32; 3], pose: &Pose) -> Picture {
+    draw_view(records, textures, levels, origin, pose, (SIDE, HALF_VIEW))
+}
+
+/// `view`: the picture's side and half its angle, degrees.
+pub fn draw_view(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256]; 8], origin: [i32; 3], pose: &Pose, (side, half_view): (usize, f32)) -> Picture {
     let swap = |v: [f32; 3]| [v[0], v[2], v[1]];
     let eye = swap(std::array::from_fn(|i| ((pose.eye[i] - f64::from(origin[i])) * 16.0) as f32));
     let [f, r, u] = basis(pose.yaw, pose.pitch).map(swap);
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let (half, tan) = (SIDE as f32 / 2.0, HALF_VIEW.to_radians().tan());
-    let mut out = Picture { rgb: [120, 170, 255].repeat(SIDE * SIDE), depth: vec![f32::INFINITY; SIDE * SIDE] };
+    let (half, tan) = (side as f32 / 2.0, half_view.to_radians().tan());
+    let mut out = Picture { rgb: [120, 170, 255].repeat(side * side), depth: vec![f32::INFINITY; side * side] };
     for q in records {
         // u and v axes, and for a diagonal how y goes with x
         let (axis, a, b, slope) = match q.direction {
@@ -83,16 +88,16 @@ pub fn draw(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256]; 8], 
             continue;
         }
         if behind > 0 {
-            (lo, hi) = ([0.0; 2], [SIDE as f32; 2]);
+            (lo, hi) = ([0.0; 2], [side as f32; 2]);
         }
-        let range = |i: usize| (lo[i].floor().max(0.0) as usize)..(hi[i].ceil().clamp(0.0, SIDE as f32) as usize);
+        let range = |i: usize| (lo[i].floor().max(0.0) as usize)..(hi[i].ceil().clamp(0.0, side as f32) as usize);
         for y in range(1) {
             for x in range(0) {
                 let (sx, sy) = ((x as f32 + 0.5 - half) / half * tan, (half - y as f32 - 0.5) / half * tan);
                 let ray: [f32; 3] = std::array::from_fn(|i| f[i] + r[i] * sx + u[i] * sy);
                 // the plane: p[axis] - slope * p[a] = const
                 let t = (q.at[axis] - slope * q.at[a] - eye[axis] + slope * eye[a]) / (ray[axis] - slope * ray[a]);
-                let i = y * SIDE + x;
+                let i = y * side + x;
                 if !(t > 0.0 && t < out.depth[i]) {
                     continue;
                 }

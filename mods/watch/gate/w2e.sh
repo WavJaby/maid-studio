@@ -47,8 +47,8 @@ stand -240 32 0
 if [ "$MODE" = frame ]; then
   relay frame
   measure frame-off 8
-  m "remote on"; rawait "STANDIN first set" 1 60 >/dev/null; rawait "STANDIN far 1" 1 40 >/dev/null
-  # the set and the far picture are over: a standing player's session
+  m "remote on"; rawait "STANDIN first set" 1 60 >/dev/null; rawait "STANDIN face=.* rounds=1 " 1 40 >/dev/null
+  # the set and the first cube are over: a standing player's session
   sleep 5
   measure frame-on 8
   echo "note FRAME ${FRAME_RUN:-} $(said 'RESULT frame-' | sed 's/^\[watch\] RESULT //' | field frame_ms | tr '\n' ' ')(median/p95/max ms without, with a session)"
