@@ -417,7 +417,6 @@ impl Count {
     }
 }
 
-/// A few of a border's many shades stand for all.
 fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
     let mut slots = Slots::default();
     // the place's, whoever watches
