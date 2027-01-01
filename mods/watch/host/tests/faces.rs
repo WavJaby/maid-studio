@@ -38,6 +38,7 @@ const PLANT: u16 = 4;
 const WATER: u16 = 5;
 const GLASS: u16 = 6;
 const CHEST: u16 = 7;
+const FLOWING: u16 = 8;
 
 /// One without holes, one with a hole in its first pixel.
 fn sprites() -> Vec<Sprite> {
@@ -60,6 +61,7 @@ fn states() -> Vec<State> {
         state("minecraft:water[level=0]", vec![]),
         state("minecraft:glass", cuboid([0.0; 3], [16.0; 3], false)),
         state("minecraft:chest[facing=north,type=single,waterlogged=false]", vec![]),
+        state("minecraft:water[level=4]", vec![]),
     ]
 }
 
@@ -190,6 +192,24 @@ fn an_eye_under_water_sees_the_ground_and_no_water() {
     assert!(visible(&region, &shapes, &pose, false).iter().any(|s| region.cells[s.cell as usize] == STONE));
     pose.eye[1] = 4.5;
     assert!(water(&pose) > 0);
+}
+
+#[test]
+fn water_steps_down_to_lower_water_without_a_gap() {
+    // a source, falling water two blocks high and a low flow in a row behind each other, seen from above
+    let (region, shapes, mut pose) = place(|p| match p {
+        [_, -1 | -2, 5] | [_, -2, 4] => WATER,
+        [_, -2, 3] => FLOWING,
+        [_, y, _] if y < -2 => STONE,
+        _ => AIR,
+    });
+    pose.eye = [0.5, 1.5, -1.5];
+    let seen = visible(&region, &shapes, &pose, false);
+    let north = |z: i32| seen.iter().filter(|s| region.position(s.cell as usize) == [0, -2, z] && s.face.side == 2).map(|s| s.face.rect).collect::<Vec<_>>();
+    assert_eq!(north(4), [[0, 7, 16, 14]]);
+    assert_eq!(north(5), [[0, 14, 16, 16]]);
+    let turned = |z: i32| seen.iter().any(|s| region.position(s.cell as usize)[2] == z && s.face.side == 3 && region.cells[s.cell as usize] != STONE);
+    assert!(!turned(3) && !turned(4));
 }
 
 #[test]
