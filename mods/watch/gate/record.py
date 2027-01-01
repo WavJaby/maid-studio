@@ -1,7 +1,10 @@
 """Checks a recording of the watch stand-in (layout: src/standin.rs). `first FILE`: game on, hello, then world, textures and the first face set, in this order; prints sizes and the set's origin in game axes.
-`cube FILE DIR [BROKEN]`: every whole cube's sizes and timing, the last one's faces as DIR/face0-5.jpg, its cross picture DIR/cross.png
+`cube FILE DIR [BROKEN]`: the rounds' sizes and timing, the last six faces of one eye point as DIR/face0-5.jpg, their cross picture DIR/cross.png
 and the seam error of it (with BROKEN, of faces 1 and 3 swapped); `over DIR DRAWN.png`: face 0 with the drawn face set's edges over it.
-`walk FILE`: poses that move and turn, at least one with the look set by the game, and two whole cubes."""
+`walk FILE`: poses that move and turn, at least one with the look set by the game, and two whole rounds of the cube.
+`follow FILE [THIN]`: the cube as the watch has it against the poses: how far the faces in view were seen from, mixed eye points, faces unnamed,
+sets and bytes a second; with THIN, every tenth pose and every other set left out, to show that the gate's checks can fail."""
+import math
 import struct
 import sys
 
@@ -73,27 +76,147 @@ def gaps(records_):
     return poses, count, missing, full
 
 
-def cubes(all_):
-    """Whole cubes of the faces in a recording: (round, {face: jpeg}) in the order made whole. A face of a round already whole is not kept."""
-    part, whole, held, done = b"", [], {}, None
+def eye_at(body, at):
+    """An eye point of `pose` or `far`: x, z, y of block i32 and fraction u16."""
+    return tuple(struct.unpack_from("<i", body, at + i)[0] + struct.unpack_from("<H", body, at + i + 4)[0] / 65536 for i in (0, 12, 6))
+
+
+def apart(a, b):
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+# an eye point within this is the same (src/session.rs SAME_EYE)
+SAME = 0.05
+
+
+def far(body):
+    """A piece of a face: (id, face, round, mask, eye, offset, total, bytes)."""
+    ident, face, round_, mask = struct.unpack_from("<IBBB", body, 33)
+    offset, total = struct.unpack_from("<II", body, 58)
+    return ident, face, round_, mask, eye_at(body, 40), offset, total, body[66:]
+
+
+class Watch:
+    """The watch's cube replayed from a recording: a `shown` decodes the faces up to its id; until all six came once each shows as decoded,
+    from then on the faces of a round's mask together. A face the stand-in refused is not marked in a recording: for runs without a loss."""
+
+    def __init__(self):
+        self.part, self.slots, self.gathered, self.come, self.shown, self.rounds = {}, [], [], set(), {}, []
+
+    def take(self, kind, body):
+        """True where the screen changed."""
+        if kind == TO_WATCH and body[32] == 1:
+            self.__init__()
+        elif kind == TO_WATCH and body[32] == 6:
+            ident, face, round_, mask, eye, offset, total, data = far(body)
+            self.part[ident] = (b"" if offset == 0 else self.part[ident]) + data
+            if len(self.part[ident]) == total:
+                self.slots.append((ident, face, round_, mask, eye, self.part.pop(ident)))
+        elif kind == FROM_WATCH and body[32] == 132:
+            named = struct.unpack_from("<I", body, 41)[0]
+            changed = False
+            while self.slots and self.slots[0][0] <= named:
+                ident, face, round_, mask, eye, jpeg = self.slots.pop(0)
+                self.gathered = [g for g in self.gathered if g[0] == round_] + [(round_, face, eye, jpeg)]
+                if len(self.come) < 6:
+                    self.come.add(face)
+                    self.shown[face], changed = (eye, jpeg), True
+                if sum(1 << g[1] for g in self.gathered) == mask:
+                    self.shown.update({g[1]: (g[2], g[3]) for g in self.gathered})
+                    self.rounds.append((round_, mask, eye, {g[1]: g[3] for g in self.gathered}))
+                    self.gathered, changed = [], True
+            return changed
+        return False
+
+
+def replay(all_):
+    watch = Watch()
     for _, kind, body in all_:
-        if kind != TO_WATCH or body[32] == 1:
-            if kind == TO_WATCH:
-                held, done = {}, None
+        watch.take(kind, body)
+    return watch
+
+
+def in_view(yaw, pitch):
+    """The faces the watch's square view of 70 degrees touches, no margin; wire angles, degrees."""
+    y, p = math.radians(yaw), math.radians(pitch)
+    ahead, right, up = (math.cos(p) * math.cos(y), math.cos(p) * math.sin(y), math.sin(p)), (-math.sin(y), math.cos(y), 0.0), (-math.sin(p) * math.cos(y), -math.sin(p) * math.sin(y), math.cos(p))
+    reach = math.tan(math.radians(35))
+    faces = set()
+    for i in range(-8, 9):
+        for j in range(-8, 9):
+            x, z, h = (ahead[k] + reach * i / 8 * right[k] + reach * j / 8 * up[k] for k in range(3))
+            if abs(h) > max(abs(x), abs(z)):
+                faces.add(4 if h > 0 else 5)
+            elif abs(x) >= abs(z):
+                faces.add(0 if x > 0 else 2)
+            else:
+                faces.add(1 if z > 0 else 3)
+    return faces
+
+
+def quantile(values, q):
+    values = sorted(values)
+    return values[int((len(values) - 1) * q)] if values else float("nan")
+
+
+def follow(path, thin=None):
+    all_ = list(records(path))
+    if thin:
+        seen = {3: 0, 4: 0}
+
+        def keep(kind, body):
+            if kind != TO_WATCH or body[32] not in seen:
+                return True
+            seen[body[32]] += 1
+            return seen[body[32]] % (2 if body[32] == 3 else 10) != 0
+
+        all_ = [r for r in all_ if keep(r[1], r[2])]
+    watch, look, eye = Watch(), (0.0, 0.0), None
+    # the look last steady since, and the last jump no walking makes
+    turned, jumped, steady = 0, 0, None
+    lag, mixed, judged, unnamed, named, started, sets, kinds = [], 0, 0, 0, 0, [], [], {}
+    for ms, kind, body in all_:
+        watch.take(kind, body)
+        if kind == FROM_WATCH and body[32] == 129:
+            yaw, pitch = (v / 64 for v in struct.unpack_from("<hh", body, 43))
+            look = (yaw, pitch)
+            if steady is None or abs((yaw - steady[0] + 180) % 360 - 180) > 5 or abs(pitch - steady[1]) > 5:
+                steady, turned = look, ms
+        if kind == FROM_WATCH and body[32] == 132:
+            named = max(named, struct.unpack_from("<I", body, 41)[0])
+        if kind != TO_WATCH:
             continue
-        if body[32] != 6:
+        kinds[body[32]] = kinds.get(body[32], 0) + len(body)
+        if body[32] == 3:
+            sets.append(ms)
+        if body[32] == 6 and far(body)[5] == 0:
+            ident = far(body)[0]
+            started.append(ms)
+            unnamed = max(unnamed, ident - named)
+        if body[32] != 4:
             continue
-        face, round_, offset, total = struct.unpack_from("<BBII", body, 37)
-        part = (b"" if offset == 0 else part) + body[47:]
-        if len(part) < total or round_ == done:
+        now = eye_at(body, 41)
+        if eye is not None and apart(now, eye) > 8:
+            jumped = ms
+        eye = now
+        view = in_view(*look)
+        if len(watch.come) < 6 or ms - jumped < 2000:
             continue
-        if held.get("round") != round_:
-            held = {"round": round_}
-        held[face] = part
-        if len(held) == 7:
-            whole.append((round_, {f: held[f] for f in range(6)}))
-            held, done = {}, round_
-    return whole
+        lag.append(max(apart(eye, watch.shown[f][0]) for f in view))
+        # the moment after a turn: the round of the face that came into view is on its way
+        if ms - turned >= 1500 and len(view) > 1:
+            judged += 1
+            mixed += any(apart(watch.shown[a][0], watch.shown[b][0]) > SAME for a in view for b in view)
+    if not lag:
+        return "BAD no pose with a whole cube on the watch"
+    seconds = (all_[-1][0] - all_[0][0]) / 1000
+    end = max(apart(eye, watch.shown[f][0]) for f in range(6)) if len(watch.shown) == 6 else float("inf")
+    between = [b - a for a, b in zip(sets, sets[1:])]
+    most = max((sum(1 for t in started if a <= t < a + 1000) for a in started), default=0)
+    by_kind = ",".join(f"{NAMES.get(k, k)}:{v / seconds / 1000:.1f}" for k, v in sorted(kinds.items()))
+    return (f"OK seconds={seconds:.1f} lag_median={quantile(lag, 0.5):.2f} lag_p95={quantile(lag, 0.95):.2f} lag_max={max(lag):.2f} "
+            f"mixed={mixed} judged={judged} unnamed_max={unnamed} end_apart={end:.2f} faces={len(started)} faces_per_s={len(started) / seconds:.2f} faces_in_a_second={most} "
+            f"rounds={len(watch.rounds)} sets={len(sets)} ms_between_sets={quantile(between, 0.5)}/{quantile(between, 0.95)} kB_per_s={sum(kinds.values()) / seconds / 1000:.1f} by_kind={by_kind}")
 
 
 # the cross: wire faces 3 0 1 2 left to right, 4 above and 5 below face 0
@@ -130,16 +253,17 @@ def cube(path, out, broken=None):
     from PIL import Image
 
     all_ = list(records(path))
-    whole = cubes(all_)
-    if not whole:
-        return "BAD no whole cube"
-    # time of the first and last piece of each round as sent
-    times = {}
+    # the newest moment all six faces on the watch were seen from one eye point
+    watch, six, times = Watch(), None, {}
     for ms, kind, body in all_:
+        if watch.take(kind, body) and len(watch.shown) == 6 and all(apart(watch.shown[0][0], watch.shown[f][0]) <= SAME for f in range(6)):
+            six = {f: watch.shown[f][1] for f in range(6)}
         if kind == TO_WATCH and body[32] == 6:
             times.setdefault(body[38], [ms, ms])[1] = ms
-    images = {f: Image.open(io.BytesIO(j)).convert("RGB") for f, j in whole[-1][1].items()}
-    for f, j in whole[-1][1].items():
+    if not six:
+        return "BAD never six faces of one eye point"
+    images = {f: Image.open(io.BytesIO(j)).convert("RGB") for f, j in six.items()}
+    for f, j in six.items():
         open(f"{out}/face{f}.jpg", "wb").write(j)
     side = images[0].width
     cross = Image.new("RGB", (4 * side, 3 * side))
@@ -149,10 +273,10 @@ def cube(path, out, broken=None):
     arrays = {f: np.asarray(i) for f, i in images.items()}
     if broken:
         arrays[1], arrays[3] = arrays[3], arrays[1]
-    sizes = [len(j) for _, faces in whole for j in faces.values()]
-    rounds = " ".join(f"{r}:{sum(map(len, f.values()))}B:{(times[r][1] - times[r][0]) / 1000:.2f}s" for r, f in whole)
-    last = " ".join(str(len(whole[-1][1][f])) for f in range(6))
-    return f"OK cubes={len(whole)} side={side} seam={seams(arrays):.2f} face_bytes_mean={sum(sizes) // len(sizes)} face_bytes_max={max(sizes)} last_faces={last} rounds={rounds}"
+    sizes = [len(j) for r in watch.rounds for j in r[3].values()]
+    spans = [(b - a) / 1000 for a, b in times.values()]
+    last = " ".join(str(len(six[f])) for f in range(6))
+    return f"OK cubes={len(watch.rounds)} side={side} seam={seams(arrays):.2f} face_bytes_mean={sum(sizes) // len(sizes)} face_bytes_max={max(sizes)} last_faces={last} round_send_s={quantile(spans, 0.5):.2f}/{max(spans):.2f}"
 
 
 def over(out, drawn):
@@ -165,31 +289,17 @@ def over(out, drawn):
     return "OK"
 
 
-def age(path):
-    """Seconds the shown cube was old: a cube is held from its first piece, shown from its last piece to the next one's."""
+def walk(path, thin=None):
     all_ = list(records(path))
-    first, last = {}, {}
-    for ms, kind, body in all_:
-        if kind == TO_WATCH and body[32] == 6:
-            first.setdefault(body[38], ms)
-            last[body[38]] = ms
-    rounds = [r for r, _ in cubes(all_)]
-    old = [(last[b] - first[a]) / 1000 for a, b in zip(rounds, rounds[1:])]
-    if not old:
-        return "BAD fewer than two cubes"
-    old.sort()
-    return f"OK cubes={len(rounds)} shown_age_s median={old[len(old) // 2]:.2f} max={old[-1]:.2f}"
-
-
-def walk(path):
-    all_ = list(records(path))
+    if thin:
+        all_ = [r for i, r in enumerate(all_) if not (r[1] == TO_WATCH and r[2][32] == 4 and i % 10 == 0)]
     poses = [(ms, body) for ms, kind, body in all_ if kind == TO_WATCH and body[32] == 4]
     if not poses:
         return "BAD no pose"
     eyes = [tuple(struct.unpack_from("<i", body, at)[0] + struct.unpack_from("<H", body, at + 4)[0] / 65536 for at in (41, 47, 53)) for _, body in poses]
     steps = [sum((a - b) ** 2 for a, b in zip(p, q)) ** 0.5 for p, q in zip(eyes, eyes[1:])]
     looks = sum(1 for _, body in poses if body[59] & 8)
-    whole = len(cubes(all_))
+    whole = len(replay(all_).rounds)
     seconds = (all_[-1][0] - all_[0][0]) / 1000
     walked = sum(s for s in steps if s < 1)
     _, count, missing, full = gaps(all_)
@@ -198,4 +308,4 @@ def walk(path):
 
 
 if __name__ == "__main__":
-    print({"first": first, "walk": walk, "cube": cube, "over": over, "age": age}[sys.argv[1]](*sys.argv[2:]))
+    print({"first": first, "walk": walk, "cube": cube, "over": over, "follow": follow}[sys.argv[1]](*sys.argv[2:]))

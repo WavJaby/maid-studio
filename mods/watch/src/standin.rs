@@ -6,6 +6,7 @@
 use crate::route::{Dial, Event, Sent, Socket};
 use crate::wire::{self, Input, Look, Phase, watch};
 use std::fs::File;
+use std::collections::VecDeque;
 use std::io::{BufWriter, Write};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -44,19 +45,21 @@ pub struct Standin {
     tick: u32,
     input: Input,
     session: u32,
-    /// Swaps to tell and when.
-    shown: Option<(u32, u32, u32)>,
+    /// What the watch has done and when it answers: a set drawn (its id), or else the oldest face decoded.
+    shown: VecDeque<(u32, Option<u32>)>,
     set: u32,
     far: u32,
     cube: watch::Cube,
-    /// Set and face to take without a `shown`, once, and when that happened.
-    drop: [Option<Option<Instant>>; 2],
+    /// Set and face to take without a `shown`, once; when that happened and the round of the face.
+    drop: [Option<Option<(Instant, u8)>>; 2],
     hello_at: Instant,
     first: bool,
     /// Bytes and messages by type since the last `report`.
     count: [(u64, u32); 8],
     since: Instant,
     eye: [f64; 3],
+    /// Client ticks the answers take.
+    lag: u32,
 }
 
 impl Standin {
@@ -80,7 +83,7 @@ impl Standin {
             tick: 0,
             input: Input::default(),
             session: 0,
-            shown: None,
+            shown: VecDeque::new(),
             set: 0,
             far: 0,
             cube: watch::Cube::default(),
@@ -90,6 +93,7 @@ impl Standin {
             count: [(0, 0); 8],
             since: now,
             eye: [0.0; 3],
+            lag: LAG,
         })
     }
 
@@ -121,7 +125,7 @@ impl Standin {
         (self.hello_at, self.first) = (Instant::now(), true);
     }
 
-    /// `drop set|far` `walk F,L` `look YAW,PITCH` `keys jump sneak sprint` `tap|hold|move|end|interact YAW,PITCH` `silent on|off` `hello` `device on|off` `report LABEL` `close CODE`
+    /// `drop set|far` `walk F,L` `look YAW,PITCH` `keys jump sneak sprint` `tap|hold|move|end|interact YAW,PITCH` `silent on|off` `hello` `device on|off` `report LABEL` `screen LABEL` `lag TICKS` `close CODE`
     pub fn command(&mut self, line: &str) {
         let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
         let pair = || rest.split_once(',').and_then(|(a, b)| Some([a.parse().ok()?, b.parse().ok()?])).unwrap_or([0.0; 2]);
@@ -135,12 +139,19 @@ impl Standin {
             "move" => touch(Phase::HoldMove),
             "end" => touch(Phase::HoldEnd),
             "interact" => touch(Phase::Interact),
+            "lag" => self.lag = rest.parse().unwrap_or(LAG),
             "walk" => self.input.walk = pair(),
             "look" => self.input.look = pair(),
             "keys" => (self.input.jump, self.input.sneak, self.input.sprint) = (rest.contains("jump"), rest.contains("sneak"), rest.contains("sprint")),
             "silent" => {
                 (self.silent, self.released, self.last_ms) = (rest == "on", false, 0);
                 say!("STANDIN silent {rest}");
+            }
+            // how far each face on the watch's screen was seen from the present eye
+            "screen" => {
+                let eye = self.eye;
+                let apart = self.cube.shown.iter().map(|face| face.as_ref().map_or("-".into(), |(at, _)| format!("{:.2}", (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum::<f64>().sqrt()))).collect::<Vec<_>>();
+                say!("STANDIN screen {rest} apart={}", apart.join(","));
             }
             "drop" => self.drop[usize::from(rest == "far")] = Some(None),
             "hello" => self.hello(),
@@ -189,21 +200,49 @@ impl Standin {
     }
 
     /// False for the one dropped; the next of its kind says how long the mod took.
-    fn swaps(&mut self, of: usize, id: u32) -> bool {
+    fn swaps(&mut self, of: usize, id: u32, round: u8) -> bool {
         let name = ["set", "far"][of];
         match self.drop[of] {
             Some(None) => {
-                self.drop[of] = Some(Some(Instant::now()));
+                self.drop[of] = Some(Some((Instant::now(), round)));
                 say!("STANDIN dropped {name} {id}");
                 return false;
             }
-            Some(Some(at)) => {
+            // a face given up comes again in a later round
+            Some(Some((at, lost))) if of == 0 || lost != round => {
                 self.drop[of] = None;
                 say!("STANDIN again {name} {id} after_ms={}", at.elapsed().as_millis());
             }
-            None => {}
+            _ => {}
         }
         true
+    }
+
+    /// Draws and decodes what is due, and says so in one `shown`.
+    fn swap(&mut self) {
+        let mut swapped = false;
+        while let Some((_, set)) = self.shown.pop_front_if(|s| s.0 <= self.tick) {
+            swapped = true;
+            if let Some(set) = set {
+                self.set = set;
+            } else if let Some(face) = self.cube.decode() {
+                self.far = face.head.id;
+                say!(
+                    "STANDIN face={} round={} mask={} id={} bytes={} rounds={} dropped={}",
+                    face.head.face,
+                    face.head.round,
+                    face.head.mask,
+                    face.head.id,
+                    face.jpeg.len(),
+                    self.cube.rounds,
+                    self.cube.dropped
+                );
+            }
+        }
+        if swapped {
+            let message = watch::shown(self.session, self.set, self.far, 30);
+            self.answer(message);
+        }
     }
 
     fn got(&mut self, m: &[u8]) {
@@ -217,13 +256,13 @@ impl Standin {
         (count.0, count.1) = (count.0 + m.len() as u64, count.1 + 1);
         match kind {
             wire::WORLD => {
-                (self.session, self.set, self.far, self.cube, self.shown) = (u32_at(33), 0, 0, watch::Cube::default(), None);
+                (self.session, self.set, self.far, self.cube) = (u32_at(33), 0, 0, watch::Cube::default());
+                self.shown.clear();
                 say!("STANDIN world session={}", self.session);
             }
             wire::FACES => {
-                if self.swaps(0, u32_at(33)) {
-                    self.set = u32_at(33);
-                    self.shown = Some((self.tick + LAG, self.set, self.far));
+                if self.swaps(0, u32_at(33), 0) {
+                    self.shown.push_back((self.tick + self.lag, Some(u32_at(33))));
                 }
                 if std::mem::take(&mut self.first) {
                     say!("STANDIN first set after_ms={} bytes={}", self.hello_at.elapsed().as_millis(), self.input.received);
@@ -232,27 +271,17 @@ impl Standin {
             }
             wire::FAR => match self.cube.take(m) {
                 Ok(Some(face)) => {
-                    if self.swaps(1, face.id) {
-                        self.far = face.id;
-                        self.shown = Some((self.tick + LAG, self.set, self.far));
+                    if self.swaps(1, face.id, face.round) {
+                        self.shown.push_back((self.tick + self.lag, None));
+                    } else {
+                        self.cube.refuse(face.round);
                     }
-                    say!(
-                        "STANDIN face={} round={} id={} bytes={} stored={} rounds={} dropped={}",
-                        face.face,
-                        face.round,
-                        face.id,
-                        face.jpeg.as_ref().map_or(0, Vec::len),
-                        face.jpeg.is_some(),
-                        self.cube.rounds,
-                        self.cube.dropped
-                    );
                 }
                 Ok(None) => {}
                 Err(why) => say!("STANDIN bad face piece: {why}"),
             },
             wire::POSE => {
-                let part = |at: usize| f64::from(u32_at(at) as i32) + f64::from(u16::from_le_bytes([m[at + 4], m[at + 5]])) / 65536.0;
-                self.eye = [part(41), part(53), part(47)];
+                self.eye = watch::eye(&m[41..59]);
                 if m[59] & 8 != 0 {
                     let v = |at: usize| f32::from(i16::from_le_bytes([m[at], m[at + 1]])) / 64.0;
                     let look: Look = [v(60) - 90.0, -v(62)];
@@ -305,10 +334,7 @@ impl Socket for Standin {
             let message = watch::input(&self.input);
             self.input_at = Instant::now();
             self.answer(message);
-            if let Some((_, set, far)) = self.shown.take_if(|s| s.0 <= self.tick) {
-                let message = watch::shown(self.session, set, far, 30);
-                self.answer(message);
-            }
+            self.swap();
         }
         if self.silent && !self.released && self.held.is_some_and(|held| held() == 0) {
             self.released = true;

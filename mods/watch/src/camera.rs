@@ -46,12 +46,13 @@ struct Camera {
     cubes: u32,
 }
 
-/// Six views from one eye point, one a frame, then encoded away from the game.
+/// Views of some faces from one eye point, one a frame, then encoded away from the game.
 struct Capture {
     number: u32,
     session: u32,
     eye: [f64; 3],
-    /// Faces whose view was drawn, and the one asked of this frame.
+    faces: Vec<usize>,
+    /// Which faces, and how many of them had their view drawn; whether one was asked of this frame.
     begun: usize,
     asked: bool,
     /// Faces whose picture came.
@@ -95,21 +96,22 @@ pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
-/// A cube for the session from where the eye is at the next frame, unless one is under way for it.
-pub fn cube_next(session: u32) {
+/// The faces of `mask` for the session from where the eye is at the next frame, unless a capture is under way for it.
+pub fn cube_next(session: u32, mask: u8) {
     let mut c = camera();
     let Some((eye, ..)) = c.pose else { return };
     if c.cube.as_ref().is_none_or(|cube| cube.session != session) {
         c.cubes += 1;
-        c.cube = Some(Capture { number: c.cubes, session, eye, begun: 0, asked: false, read: 0, jpeg: Default::default() });
+        let faces = (0..CUBE).filter(|f| mask & 1 << f != 0).collect();
+        c.cube = Some(Capture { number: c.cubes, session, eye, faces, begun: 0, asked: false, read: 0, jpeg: Default::default() });
     }
 }
 
 pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
     let mut c = camera();
-    if let Some(cube) = c.cube.as_mut().filter(|cube| cube.begun < CUBE) {
+    if let Some(cube) = c.cube.as_mut().filter(|cube| cube.begun < cube.faces.len()) {
         cube.asked = true;
-        let (eye, [yaw, pitch]) = (cube.eye, FACES[cube.begun]);
+        let (eye, [yaw, pitch]) = (cube.eye, FACES[cube.faces[cube.begun]]);
         #[cfg(watch_probe)]
         {
             c.drew = true;
@@ -136,7 +138,7 @@ pub fn begin_shot() -> Option<Shot> {
     let face = c.cube.as_mut().filter(|cube| cube.asked).map(|cube| {
         cube.asked = false;
         cube.begun += 1;
-        (cube.number, cube.begun - 1)
+        (cube.number, cube.faces[cube.begun - 1])
     });
     Some(Shot {
         #[cfg(watch_probe)]
@@ -151,7 +153,7 @@ pub fn end_shot(buffer: Box<dyn Any + Send>) {
     let mut c = camera();
     c.in_flight -= 1;
     // every view drawn, nothing on its way and a face missing: a readback failed, start over at the next request
-    if c.in_flight == 0 && c.cube.as_ref().is_some_and(|cube| cube.begun == CUBE && cube.read < CUBE) {
+    if c.in_flight == 0 && c.cube.as_ref().is_some_and(|cube| cube.begun == cube.faces.len() && cube.read < cube.faces.len()) {
         c.cube = None;
     }
     c.free.push(buffer);
@@ -223,7 +225,7 @@ pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8)
     std::thread::spawn(move || encode(number, face, &picture, quality));
 }
 
-/// The last face of a cube to be encoded hands all six on.
+/// The last face of a capture to be encoded hands them all on; one that gave no file drops the capture, for a new one to follow.
 fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
     #[cfg(watch_probe)]
     let start = Instant::now();
@@ -235,11 +237,16 @@ fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
     let whole = {
         let mut c = camera();
         let Some(cube) = c.cube.as_mut().filter(|cube| cube.number == number) else { return };
+        if jpeg.is_empty() {
+            c.cube = None;
+            return;
+        }
         cube.jpeg[face] = jpeg;
-        if cube.jpeg.iter().all(|j| !j.is_empty()) { c.cube.take() } else { None }
+        if cube.faces.iter().all(|&f| !cube.jpeg[f].is_empty()) { c.cube.take() } else { None }
     };
-    if let Some(cube) = whole {
-        crate::link::put_cube(cube.session, cube.eye, cube.jpeg);
+    if let Some(mut cube) = whole {
+        let faces = cube.faces.iter().map(|&f| (f as u8, std::mem::take(&mut cube.jpeg[f]))).collect();
+        crate::link::put_cube(cube.session, cube.eye, faces);
     }
 }
 

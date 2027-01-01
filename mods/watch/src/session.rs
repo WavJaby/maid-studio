@@ -19,9 +19,24 @@ pub const RELEASE: Duration = Duration::from_millis(500);
 pub const STOP: Duration = Duration::from_secs(5);
 /// A whole set or face the watch counted and did not show within this is dropped: the watch may do so, and waiting would stop us for good.
 pub const UNSHOWN: Duration = Duration::from_secs(2);
-/// What makes the next round of the cube due: this far from the eye point of the last, or that point this old. Never a turn.
-pub const CUBE_WALK: f64 = 8.0;
+/// A face in view is due this far from the eye point it was seen from, and every face once one is this old. Never for a turn alone.
+pub const CUBE_WALK: f64 = 2.0;
 pub const CUBE_AGE: Duration = Duration::from_secs(15);
+/// An eye that moved no farther for `STILL` stands, and an eye point within this is the present one: under half a pixel of the watch at the 24 blocks where the sets end.
+pub const SAME_EYE: f64 = 0.05;
+pub const STILL: Duration = Duration::from_secs(1);
+/// Degrees each side of the watch's square view, and the yaw it may turn while a round is on its way. Their sum under 45, or a straight look asks three faces.
+/// No margin in pitch: at 45 degrees yaw it would take the top and bottom face into every round.
+const VIEW_HALF: f32 = 35.0;
+const VIEW_TURN: f32 = 8.0;
+/// Faces sent and not yet named by a `shown`, over all rounds: the watch has as many slots.
+const UNNAMED: usize = 3;
+/// `UNNAMED`, or no cap for the gate's break check.
+fn slots(broken: &str) -> usize {
+    if broken == "cap" { CUBE } else { UNNAMED }
+}
+/// Faces of the cube a second at most, unless the setting says otherwise.
+pub const FACES_A_SECOND: u8 = 5;
 
 /// What the game has to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,22 +70,16 @@ impl Unshown {
     }
 }
 
-/// The round of the cube last taken; whole once the watch showed all six faces.
-struct Cube {
-    round: u8,
+/// The faces captured together, until a `shown` named them all.
+struct Round {
+    number: u8,
+    mask: u8,
     eye: [f64; 3],
     at: Duration,
-    faces: [Vec<u8>; CUBE],
-    /// Bit a face the watch showed.
-    shown: u8,
-    /// The face on its way.
-    flying: Option<usize>,
-}
-
-impl Cube {
-    fn whole(&self) -> bool {
-        self.shown == (1 << CUBE) - 1
-    }
+    /// Faces not yet started, with their files.
+    waiting: Vec<(u8, Vec<u8>)>,
+    /// The id of the face of it started last.
+    last: u32,
 }
 
 /// The faces in the order they go: the one in view, its neighbours, up, behind, down last.
@@ -79,6 +88,31 @@ pub fn order([yaw, pitch]: Look) -> [usize; CUBE] {
     let [right, back, left] = [1, 2, 3].map(|turn| (front + turn) % 4);
     // the game's pitch is negative upwards
     if pitch < -45.0 { [4, front, right, left, back, 5] } else { [front, right, left, 4, back, 5] }
+}
+
+/// The faces (bit each) the watch's view touches at this look or a turn of `VIEW_TURN` from it: rays over its plane, each to the face of its largest part.
+pub fn in_view([yaw, pitch]: Look) -> u8 {
+    let (sp, cp) = (-pitch).to_radians().sin_cos();
+    let reach = VIEW_HALF.to_radians().tan();
+    let mut mask = 0;
+    for turn in [-VIEW_TURN, 0.0, VIEW_TURN] {
+        let (sy, cy) = (yaw + 90.0 + turn).to_radians().sin_cos();
+        // ahead, right, up in the wire's axes: x = wire yaw 0, y = wire yaw 90, z up
+        let (ahead, right, up) = ([cp * cy, cp * sy, sp], [-sy, cy, 0.0], [-sp * cy, -sp * sy, cp]);
+        for i in -4i8..=4 {
+            for j in -4i8..=4 {
+                let (a, b) = (reach * f32::from(i) / 4.0, reach * f32::from(j) / 4.0);
+                let [x, y, z]: [f32; 3] = std::array::from_fn(|k| ahead[k] + a * right[k] + b * up[k]);
+                let face = if z.abs() > x.abs().max(y.abs()) { if z > 0.0 { 4 } else { 5 } } else if x.abs() >= y.abs() { if x > 0.0 { 0 } else { 2 } } else if y > 0.0 { 1 } else { 3 };
+                mask |= 1 << face;
+            }
+        }
+    }
+    mask
+}
+
+fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
 
 /// What a session did, told in one line at its end. No content, only counts and times.
@@ -90,6 +124,7 @@ struct Tally {
     between: Vec<u128>,
     last_set: Option<Duration>,
     rounds: Vec<f64>,
+    cube_faces: usize,
 }
 
 impl Tally {
@@ -101,11 +136,12 @@ impl Tally {
         }
         let [_, world, textures, faces, pose, _, far, _] = self.bytes;
         format!(
-            "SESSION sets={} faces={} solid_sets={} bytes world={world} textures={textures} faces={faces} pose={pose} far={far} ms_between_sets={} rounds={} seconds_a_round={}",
+            "SESSION sets={} faces={} solid_sets={} bytes world={world} textures={textures} faces={faces} pose={pose} far={far} ms_between_sets={} cube_faces={} rounds={} seconds_a_round={}",
             self.faces.len(),
             spread(&mut self.faces),
             self.solid,
             spread(&mut self.between),
+            self.cube_faces,
             self.rounds.len(),
             spread(&mut self.rounds),
         )
@@ -129,7 +165,6 @@ struct Running {
     /// The `faces` sent last, to send again.
     faces: Vec<u8>,
     set_wait: Option<Unshown>,
-    far_wait: Option<Unshown>,
     pose: Option<Pose>,
     /// A look the watch still has to be told, and the one it has not repeated yet.
     tell: Option<Look>,
@@ -139,34 +174,116 @@ struct Running {
     latched: bool,
     /// Where the watch looks, as last told.
     look: Look,
-    cube: Option<Cube>,
-    /// The id of the face sent last, new with every send.
+    /// Each face of the cube as the watch has it by the rounds it named whole: eye point and when captured.
+    on_watch: [Option<([f64; 3], Duration)>; CUBE],
+    /// Rounds not yet named whole, oldest first.
+    rounds: VecDeque<Round>,
+    next_round: u8,
+    /// Faces on their way: id, and the wait for its `shown` once its last piece left.
+    unnamed: VecDeque<(u32, Option<Unshown>)>,
+    /// The id a `shown` named last, and when one last named more.
+    named: u32,
+    progressed: Duration,
+    /// When the first piece of each face of the last second left, and whether the face started last still has its own to leave.
+    started: VecDeque<Duration>,
+    fresh: bool,
+    /// Where the eye last moved to, and when; None while it has not moved at all.
+    moved: Option<([f64; 3], Option<Duration>)>,
+    /// The id of the face started last.
     far_id: u32,
     pieces: VecDeque<Vec<u8>>,
     tally: Tally,
 }
 
 impl Running {
-    /// Starts the next face of the round, one in flight; chosen when it starts, by where the watch looks then.
-    fn next_face(&mut self, plain: bool) {
-        let Some(cube) = self.cube.as_mut() else { return };
-        if cube.flying.is_some() || !self.set.is_empty() {
-            return;
-        }
-        cube.flying = if plain { [0, 1, 2, 3, 4, 5] } else { order(self.look) }.into_iter().find(|&f| cube.shown & (1 << f) == 0);
-        self.queue_face();
+    /// A face's eye point and age as the watch has it once all that was sent arrives: the one state that says what is due.
+    fn expected(&self, face: usize) -> Option<([f64; 3], Duration)> {
+        self.rounds.iter().rev().find(|r| r.mask & 1 << face != 0).map(|r| (r.eye, r.at)).or(self.on_watch[face])
     }
 
-    fn queue_face(&mut self) {
-        let Some(cube) = &self.cube else { return };
-        let Some(face) = cube.flying else { return };
+    fn started_lately(&mut self, now: Duration) -> usize {
+        while self.started.front().is_some_and(|t| now.saturating_sub(*t) >= Duration::from_secs(1)) {
+            self.started.pop_front();
+        }
+        self.started.len()
+    }
+
+    /// Starts the next face captured, as the slots and the faces a second allow; of a round chosen when it starts, by where the watch looks then.
+    fn next_face(&mut self, now: Duration, rate: u8, broken: &str) {
+        if !self.pieces.is_empty() || !self.set.is_empty() || self.unnamed.len() >= slots(broken) || self.started_lately(now) >= usize::from(rate) {
+            return;
+        }
+        let order = if broken == "order" { [0, 1, 2, 3, 4, 5] } else { order(self.look) };
+        let Some(round) = self.rounds.iter_mut().find(|r| !r.waiting.is_empty()) else { return };
+        let Some(at) = order.iter().find_map(|&f| round.waiting.iter().position(|w| usize::from(w.0) == f)) else { return };
+        let (face, jpeg) = round.waiting.remove(at);
         self.far_id += 1;
-        let jpeg = &cube.faces[face];
-        self.pieces = jpeg
-            .chunks(PIECE)
-            .enumerate()
-            .map(|(i, bytes)| wire::far(self.far_id, face as u8, cube.round, (i * PIECE) as u32, jpeg.len() as u32, bytes))
-            .collect();
+        round.last = self.far_id;
+        let head = wire::Far { id: self.far_id, face, round: round.number, mask: round.mask, eye: round.eye, total: jpeg.len() as u32 };
+        self.pieces = jpeg.chunks(PIECE).enumerate().map(|(i, bytes)| wire::far(&head, (i * PIECE) as u32, bytes)).collect();
+        self.unnamed.push_back((self.far_id, None));
+        self.fresh = true;
+        self.tally.cube_faces += 1;
+    }
+
+    /// The watch decoded this face and all before it. Older than named last, or not yet wholly sent: says nothing.
+    fn shown_far(&mut self, far: u32, now: Duration) {
+        if far < self.named || far > self.far_id - u32::from(!self.pieces.is_empty()) {
+            return;
+        }
+        self.named = far;
+        while self.unnamed.front().is_some_and(|u| u.0 <= far) {
+            self.unnamed.pop_front();
+            self.progressed = now;
+        }
+        while let Some(round) = self.rounds.pop_front_if(|r| r.waiting.is_empty() && r.last <= far) {
+            for face in (0..CUBE).filter(|f| round.mask & 1 << f != 0) {
+                self.on_watch[face] = Some((round.eye, round.at));
+            }
+            self.tally.rounds.push(now.saturating_sub(round.at).as_secs_f64());
+        }
+    }
+
+    /// No `shown` went further for `UNSHOWN` after the oldest unnamed face was counted: all unnamed is given up, what is due follows anew.
+    fn give_up(&mut self, now: Duration) {
+        let counted = self.unnamed.front().and_then(|u| u.1.and_then(|w| w.counted));
+        if counted.is_some_and(|t| now.saturating_sub(t.max(self.progressed)) >= UNSHOWN) {
+            self.unnamed.clear();
+            self.rounds.clear();
+            self.pieces.clear();
+            self.fresh = false;
+        }
+    }
+
+    /// The faces to capture now from `eye`, if a round of them could start to leave.
+    fn due(&mut self, eye: [f64; 3], now: Duration, rate: u8, broken: &str) -> Option<u8> {
+        match self.moved {
+            None => self.moved = Some((eye, None)),
+            Some((at, _)) if apart(at, eye) > SAME_EYE => self.moved = Some((eye, Some(now))),
+            Some(_) => {}
+        }
+        let standing = broken != "standing" && self.moved.is_some_and(|m| m.1.is_none_or(|t| now.saturating_sub(t) >= STILL));
+        let started = self.started_lately(now);
+        // the first set goes first, and so does every other; a round is never captured behind one still waiting
+        let busy = self.set_id == 0 || self.quiet || !self.set.is_empty() || !self.pieces.is_empty() || self.sent - self.received >= WINDOW;
+        if busy || self.unnamed.len() >= slots(broken) || self.rounds.iter().any(|r| !r.waiting.is_empty()) || (broken == "refresh" && self.next_round > 0) {
+            return None;
+        }
+        let faces: [Option<([f64; 3], Duration)>; CUBE] = std::array::from_fn(|f| self.expected(f));
+        let stale = |f: usize, by: f64| faces[f].is_none_or(|(at, _)| apart(at, eye) >= by);
+        let bits = |wanted: &dyn Fn(usize) -> bool| (0..CUBE).filter(|&f| wanted(f)).fold(0u8, |m, f| m | 1 << f);
+        let mask = if faces.iter().flatten().any(|(_, at)| now.saturating_sub(*at) >= CUBE_AGE) {
+            bits(&|_| true)
+        } else if standing {
+            bits(&|f| stale(f, SAME_EYE))
+        } else {
+            let view = in_view(self.look);
+            let in_view = |f: usize| view & 1 << f != 0;
+            if (0..CUBE).any(|f| in_view(f) && stale(f, CUBE_WALK)) { view } else { 0 }
+        };
+        // the whole round starts within this second, or it is captured later
+        let room = usize::from(rate).saturating_sub(started);
+        (mask != 0 && room >= (mask.count_ones() as usize).min(usize::from(rate))).then_some(mask)
     }
 }
 
@@ -180,12 +297,11 @@ pub struct Session {
     acts: Vec<Act>,
     /// Messages refused by the decoder.
     pub refused: u32,
-    /// Gate's break check: faces in the wire's order, not the view's.
+    /// Faces of the cube a second at most.
+    pub faces_a_second: u8,
+    /// The rule a gate's break check switches off: `order` `refresh` `standing` `mask` `cap` `giveup`.
     #[cfg(watch_probe)]
-    pub plain_order: bool,
-    /// Gate's break check: no cube after the first.
-    #[cfg(watch_probe)]
-    pub no_refresh: bool,
+    pub broken: &'static str,
     /// A line for each session that ended, for the log.
     pub reports: Vec<String>,
 }
@@ -193,7 +309,14 @@ pub struct Session {
 impl Session {
     /// `seed`: any number that differs from the last start's.
     pub fn new(seed: u32) -> Self {
-        Self { hello: false, running: None, last_id: seed, credit: SAVED, credited: Duration::ZERO, acts: Vec::new(), refused: 0, reports: Vec::new(), #[cfg(watch_probe)] plain_order: false, #[cfg(watch_probe)] no_refresh: false }
+        Self { hello: false, running: None, last_id: seed, credit: SAVED, credited: Duration::ZERO, acts: Vec::new(), refused: 0, reports: Vec::new(), faces_a_second: FACES_A_SECOND, #[cfg(watch_probe)] broken: "" }
+    }
+
+    fn broken(&self) -> &'static str {
+        #[cfg(watch_probe)]
+        return self.broken;
+        #[cfg(not(watch_probe))]
+        return "";
     }
 
     /// The running session's id.
@@ -264,7 +387,7 @@ impl Session {
                 if input.received <= r.sent {
                     r.received = input.received;
                 }
-                for wait in [&mut r.set_wait, &mut r.far_wait].into_iter().flatten() {
+                for wait in r.set_wait.iter_mut().chain(r.unnamed.iter_mut().filter_map(|u| u.1.as_mut())) {
                     wait.count(r.received, now);
                 }
                 if r.asked.is_some_and(|asked| same(asked, input.look)) {
@@ -290,17 +413,7 @@ impl Session {
                     if set == r.set_id {
                         r.set_wait = None;
                     }
-                    let Some(cube) = r.cube.as_mut().filter(|_| far == r.far_id) else { return };
-                    // the watch may answer before the last piece was counted; a face not yet all sent cannot be shown
-                    if r.pieces.is_empty()
-                        && let Some(face) = cube.flying.take()
-                    {
-                        cube.shown |= 1 << face;
-                        r.far_wait = None;
-                        if cube.whole() {
-                            r.tally.rounds.push(now.saturating_sub(cube.at).as_secs_f64());
-                        }
-                    }
+                    r.shown_far(far, now);
                 }
             }
         }
@@ -308,6 +421,7 @@ impl Session {
 
     /// Silence, and what the watch did not show.
     pub fn tick(&mut self, now: Duration) {
+        let broken = self.broken();
         let Some(r) = &mut self.running else { return };
         // its textures are on the watch: the faces alone again, as a new set
         if Unshown::lost(&r.set_wait, now) {
@@ -317,10 +431,8 @@ impl Session {
             faces[wire::HEADER + 1..wire::HEADER + 5].copy_from_slice(&r.set_id.to_le_bytes());
             r.set.push_back(faces);
         }
-        // the same face of the same round, as a new one
-        if Unshown::lost(&r.far_wait, now) {
-            r.far_wait = None;
-            r.queue_face();
+        if !matches!(broken, "giveup") {
+            r.give_up(now);
         }
         let silent = now.saturating_sub(r.last_input);
         if silent >= STOP {
@@ -362,42 +474,39 @@ impl Session {
         r.set.push_back(wire::faces(r.set_id, set.origin, set.records.iter().map(|f| (*f, set.textures.slots[&f.material]))));
     }
 
-    /// A new round is due: none yet, or the last one is whole and the eye walked away from it or it is old.
-    pub fn wants_cube(&self, eye: [f64; 3], now: Duration) -> bool {
-        #[cfg(watch_probe)]
-        if self.no_refresh && self.running.as_ref().is_some_and(|r| r.cube.is_some()) {
-            return false;
-        }
-        // the first set goes first
-        self.running.as_ref().filter(|r| r.set_id > 0 && !r.quiet).is_some_and(|r| {
-            r.cube.as_ref().is_none_or(|c| {
-                let walked = (0..3).map(|i| (eye[i] - c.eye[i]).powi(2)).sum::<f64>().sqrt();
-                c.whole() && (walked >= CUBE_WALK || now.saturating_sub(c.at) >= CUBE_AGE)
-            })
-        })
+    /// Once a client tick: the faces to capture from `eye` now, bit each.
+    pub fn next_cube(&mut self, eye: [f64; 3], now: Duration) -> Option<u8> {
+        let (rate, broken) = (self.faces_a_second, self.broken());
+        self.running.as_mut()?.due(eye, now, rate, broken)
     }
 
-    /// Six JPEG files of one eye point, by face. Dropped while a round is still under way.
-    pub fn put_cube(&mut self, session: u32, eye: [f64; 3], faces: [Vec<u8>; CUBE], now: Duration) {
+    /// The JPEG files of faces seen from one eye point: a round. Dropped while one still has faces to start.
+    pub fn put_cube(&mut self, session: u32, eye: [f64; 3], faces: Vec<(u8, Vec<u8>)>, now: Duration) {
+        let broken = self.broken();
         let Some(r) = self.running.as_mut().filter(|r| r.id == session) else { return };
-        if r.cube.as_ref().is_some_and(|c| !c.whole()) || faces.iter().any(|f| f.is_empty() || f.len() > wire::FACE_MAX) {
+        if faces.is_empty() || r.rounds.iter().any(|r| !r.waiting.is_empty()) || faces.iter().any(|(_, f)| f.is_empty() || f.len() > wire::FACE_MAX) {
             return;
         }
-        let round = r.cube.as_ref().map_or(0, |c| c.round.wrapping_add(1));
-        r.cube = Some(Cube { round, eye, at: now, faces, shown: 0, flying: None });
+        let mut rounds = vec![faces];
+        // the gate's break check: every face swaps alone
+        if broken == "mask" {
+            rounds = rounds.remove(0).into_iter().map(|f| vec![f]).collect();
+        }
+        for waiting in rounds {
+            let mask = waiting.iter().fold(0, |m, f| m | 1 << f.0);
+            r.rounds.push_back(Round { number: r.next_round, mask, eye, at: now, waiting, last: 0 });
+            r.next_round = r.next_round.wrapping_add(1);
+        }
     }
 
     /// Hands every message due now to `send`; one it refuses (false) stays and is offered again. A pose is due whatever the rate says.
     pub fn send(&mut self, now: Duration, mut send: impl FnMut(&[u8]) -> bool) {
         self.credit = (self.credit + now.saturating_sub(self.credited).as_secs_f64() * RATE).min(SAVED);
         self.credited = now;
+        let (rate, broken) = (self.faces_a_second, self.broken());
         let Some(r) = &mut self.running else { return };
         loop {
-            #[cfg(watch_probe)]
-            let plain = self.plain_order;
-            #[cfg(not(watch_probe))]
-            let plain = false;
-            r.next_face(plain);
+            r.next_face(now, rate, broken);
             // nothing is valid before `world`; then the pose, which is small and old at once
             let pose = r.pose.filter(|_| r.sent > 0).map(|p| wire::pose(&Pose { seq: r.seq, look: r.tell, ..p }));
             // a pose leaves in its tick, only the window holds it; its bytes are charged, so the rate over time stays
@@ -422,8 +531,13 @@ impl Session {
                 }
             } else {
                 r.pieces.pop_front();
-                if r.pieces.is_empty() {
-                    r.far_wait = Some(Unshown { end: r.sent + length, counted: None });
+                if std::mem::take(&mut r.fresh) {
+                    r.started.push_back(now);
+                }
+                if r.pieces.is_empty()
+                    && let Some(last) = r.unnamed.back_mut()
+                {
+                    last.1 = Some(Unshown { end: r.sent + length, counted: None });
                 }
             }
             r.tally.bytes[usize::from(kind)] += u64::from(length);
