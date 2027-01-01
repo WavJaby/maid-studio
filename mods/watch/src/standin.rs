@@ -52,6 +52,8 @@ pub struct Standin {
     cube: watch::Cube,
     /// Set and face to take without a `shown`, once; when that happened and the round of the face.
     drop: [Option<Option<(Instant, u8)>>; 2],
+    /// Taken as usual before the one dropped.
+    spare: u32,
     hello_at: Instant,
     first: bool,
     /// Bytes and messages by type since the last `report`.
@@ -88,6 +90,7 @@ impl Standin {
             far: 0,
             cube: watch::Cube::default(),
             drop: [None; 2],
+            spare: 0,
             hello_at: now,
             first: false,
             count: [(0, 0); 8],
@@ -125,7 +128,7 @@ impl Standin {
         (self.hello_at, self.first) = (Instant::now(), true);
     }
 
-    /// `drop set|far` `walk F,L` `look YAW,PITCH` `keys jump sneak sprint` `tap|hold|move|end|interact YAW,PITCH` `silent on|off` `hello` `device on|off` `report LABEL` `screen LABEL` `lag TICKS` `close CODE`
+    /// `drop set|far [AFTER]` `walk F,L` `look YAW,PITCH` `keys jump sneak sprint` `tap|hold|move|end|interact YAW,PITCH` `silent on|off` `hello` `device on|off` `report LABEL` `screen LABEL` `lag TICKS` `close CODE`
     pub fn command(&mut self, line: &str) {
         let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
         let pair = || rest.split_once(',').and_then(|(a, b)| Some([a.parse().ok()?, b.parse().ok()?])).unwrap_or([0.0; 2]);
@@ -153,7 +156,11 @@ impl Standin {
                 let apart = self.cube.shown.iter().map(|face| face.as_ref().map_or("-".into(), |(at, _)| format!("{:.2}", (0..3).map(|i| (at[i] - eye[i]).powi(2)).sum::<f64>().sqrt()))).collect::<Vec<_>>();
                 say!("STANDIN screen {rest} apart={}", apart.join(","));
             }
-            "drop" => self.drop[usize::from(rest == "far")] = Some(None),
+            // the next one, or the one after AFTER others
+            "drop" => {
+                let (what, after) = rest.split_once(' ').unwrap_or((rest, "0"));
+                (self.drop[usize::from(what == "far")], self.spare) = (Some(None), after.parse().unwrap_or(0));
+            }
             "hello" => self.hello(),
             // pressed and released within one tick
             "tapjump" => {
@@ -203,6 +210,7 @@ impl Standin {
     fn swaps(&mut self, of: usize, id: u32, round: u8) -> bool {
         let name = ["set", "far"][of];
         match self.drop[of] {
+            Some(None) if self.spare > 0 => self.spare -= 1,
             Some(None) => {
                 self.drop[of] = Some(Some((Instant::now(), round)));
                 say!("STANDIN dropped {name} {id}");
