@@ -2,7 +2,7 @@
 //! wire format. Works on the game's axes; `Record` holds the wire's (x, z, y).
 use crate::scene::{Pose, Region, UNKNOWN};
 use crate::shapes::{CELL, Face, Fluid, RISING, Shapes, axis, normal, opposite, plane_axes};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Half the watch's view, degrees.
 pub const HALF_VIEW: f32 = 35.0;
@@ -16,8 +16,15 @@ pub const NEAR_RADIUS: f32 = 16.0;
 pub const REACH: i32 = RADIUS as i32 + 2;
 /// Records in a set at most.
 pub const LIMIT: usize = 1500;
+/// Radii within which leaves may keep their holes, blocks: none, then ever farther, the last all of them.
+pub const LEAF_RADII: [f32; 5] = [0.0, 8.0, 12.0, 16.0, RADIUS];
+/// A leaf that had holes keeps them this far past the radius, so that an eye moving to and fro does not flip it.
+const MARGIN: f32 = 1.0;
+/// Records a larger radius must leave free before it is taken. Over w2g's walk (240 sets, gate/w2h.sh) spare 0/25/50/100/150/200/300 changes the radius
+/// 21/14/12/10/10/9/9 times at a mean radius of 22.2/22.1/21.9/21.8/21.7/21.6/21.4: past 100 one change less costs radius in more sets.
+pub const SPARE: usize = 100;
 
-/// When a set is cut: leaves turn solid above `solid` records, the rest follows above `all`.
+/// When a set is cut: far leaves turn solid above `solid` records, the rest follows above `all`.
 #[derive(Clone, Copy, Debug)]
 pub struct Limit {
     pub solid: usize,
@@ -43,14 +50,22 @@ const POINTS: usize = 9;
 pub const LEVELS: [f32; 8] = [1.0, 0.8, 0.6, 0.5, 0.36, 0.25, 0.16, 0.08];
 
 /// What of the scene is left out to stay within the limit, in the order it is tried.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cut {
-    pub solid_leaves: bool,
+    /// Leaves within this of the eye have holes, farther ones are solid: `RADIUS` when all have them, 0 when none.
+    pub leaves: f32,
     pub plants: usize,
     /// The radius after the cut, `RADIUS` when whole.
     pub radius: f32,
     /// Records dropped beyond all that, farthest first.
     pub records: usize,
+}
+
+/// Nothing left out.
+impl Default for Cut {
+    fn default() -> Self {
+        Self { leaves: RADIUS, plants: 0, radius: RADIUS, records: 0 }
+    }
 }
 
 /// A block face that can be seen.
@@ -112,13 +127,97 @@ pub fn basis(yaw: f32, pitch: f32) -> [V3; 3] {
     [[-sy * cp, -sp, cy * cp], [-cy, 0.0, -sy], [-sy * sp, cp, cy * sp]]
 }
 
+/// Which leaves of a search keep their holes; the others are solid and hide what is behind them.
+#[derive(Clone, Copy, Debug)]
+pub struct Holed<'a> {
+    /// `RADIUS` and above: every leaf.
+    pub radius: f32,
+    /// Blocks whose leaves had holes before: they keep them `MARGIN` past the radius.
+    pub kept: Option<&'a HashSet<[i32; 3]>>,
+}
+
+impl Holed<'_> {
+    pub const ALL: Self = Self { radius: RADIUS, kept: None };
+    pub const NONE: Self = Self { radius: 0.0, kept: None };
+
+    /// Whether a leaf at `block`, its centre `distance` from the eye, has holes.
+    pub fn holds(&self, block: [i32; 3], distance: f32) -> bool {
+        let stays = || distance <= self.radius + MARGIN && self.kept.is_some_and(|k| k.contains(&block));
+        self.radius >= RADIUS || self.radius > 0.0 && (distance <= self.radius || stays())
+    }
+}
+
+/// The leaf radius of a run of sets and what damps its changes: down at once when a set does not fit, up a step a set and only with `spare` records left.
+#[derive(Clone, Debug)]
+pub struct Leaves {
+    pub spare: usize,
+    /// Of `LEAF_RADII`, the last set's.
+    step: usize,
+    /// Blocks whose leaves had holes in the last set.
+    holed: HashSet<[i32; 3]>,
+}
+
+impl Default for Leaves {
+    fn default() -> Self {
+        Self { spare: SPARE, step: LEAF_RADII.len() - 1, holed: HashSet::new() }
+    }
+}
+
+impl Leaves {
+    /// The leaves with holes under `LEAF_RADII[step]` in the next set.
+    pub fn holed(&self, step: usize) -> Holed<'_> {
+        Holed { radius: LEAF_RADII[step], kept: Some(&self.holed) }
+    }
+
+    /// The step to search first, one above the last set's. A smaller radius only hides more, so this search's faces hold those of every step the set
+    /// may take, and the light and colours asked for them serve whichever it takes.
+    pub fn first(&self) -> usize {
+        (self.step + 1).min(LEAF_RADII.len() - 1)
+    }
+
+    /// The step for the next set; `records(i)` = its records under `LEAF_RADII[i]`.
+    pub fn choose(&self, limit: usize, mut records: impl FnMut(usize) -> usize) -> usize {
+        let up = self.first();
+        if up > self.step && records(up) + self.spare <= limit {
+            return up;
+        }
+        (1..=self.step).rev().find(|&i| records(i) <= limit).unwrap_or(0)
+    }
+
+    /// Takes `step` for the set just made.
+    pub fn take(&mut self, step: usize, region: &Region, shapes: &Shapes, eye: [f64; 3]) {
+        let holed = self.holed(step);
+        let now = (0..region.cells.len())
+            .filter(|&i| shapes.models.get(region.cells[i] as usize).is_some_and(|m| m.leaves))
+            .map(|i| region.position(i))
+            .filter(|&p| {
+                let distance = distance(region, p, from_corner(region, eye));
+                distance <= RADIUS && holed.holds(p, distance)
+            })
+            .collect();
+        (self.step, self.holed) = (step, now);
+    }
+}
+
+/// An eye in blocks from the region's corner.
+fn from_corner(region: &Region, eye: [f64; 3]) -> V3 {
+    std::array::from_fn(|i| (eye[i] - f64::from(region.min[i])) as f32)
+}
+
+/// From `eye` (from the region's corner) to the centre of the block at `p`.
+fn distance(region: &Region, p: [i32; 3], eye: V3) -> f32 {
+    let d = sub(std::array::from_fn(|i| (p[i] - region.min[i]) as f32 + 0.5), eye);
+    dot(d, d).sqrt()
+}
+
 /// The cells as the finder reads them: how high each blocks a look, and where the eye may be.
 struct Space<'a> {
     region: &'a Region,
     shapes: &'a Shapes,
     /// Per cell, 0 to 16: opaque from the bottom up to here.
     solid: Vec<u8>,
-    solid_leaves: bool,
+    /// Per cell: a leaf drawn solid.
+    shut: Vec<bool>,
     /// The fluid the eye is in: not drawn, not in the way.
     inside: Option<Fluid>,
     /// Eye in blocks from the region's corner.
@@ -126,27 +225,37 @@ struct Space<'a> {
 }
 
 impl<'a> Space<'a> {
-    fn new(region: &'a Region, shapes: &'a Shapes, eye: [f64; 3], solid_leaves: bool) -> Self {
+    fn new(region: &'a Region, shapes: &'a Shapes, eye: [f64; 3], holed: &Holed) -> Self {
         let block = eye.map(|v| v.floor() as i32);
         let above = |p: [i32; 3]| [p[0], p[1] + 1, p[2]];
         let mut space = Self {
             region,
             shapes,
             solid: Vec::new(),
-            solid_leaves,
+            shut: Vec::new(),
             inside: None,
-            eye: std::array::from_fn(|i| (eye[i] - f64::from(region.min[i])) as f32),
+            eye: from_corner(region, eye),
         };
+        space.shut = region
+            .cells
+            .iter()
+            .enumerate()
+            .map(|(i, &state)| {
+                shapes.models.get(state as usize).is_some_and(|m| m.leaves) && {
+                    let p = region.position(i);
+                    !holed.holds(p, distance(region, p, space.eye))
+                }
+            })
+            .collect();
         space.inside = space.surface(block, above(block)).filter(|&(_, top)| (eye[1] - eye[1].floor()) * f64::from(CELL) < f64::from(top)).map(|(f, _)| f);
         // by state first: most cells hold a few states and no fluid
-        let height: Vec<i32> = shapes.models.iter().map(|m| if solid_leaves && m.leaves { CELL } else { m.solid }).collect();
         space.solid = region
             .cells
             .iter()
             .enumerate()
             .map(|(i, &state)| {
                 let Some(model) = shapes.models.get(state as usize) else { return 0 };
-                let own = height[state as usize];
+                let own = if space.shut[i] { CELL } else { model.solid };
                 if model.fluid.is_none() || own == CELL {
                     return own as u8;
                 }
@@ -159,6 +268,10 @@ impl<'a> Space<'a> {
 
     fn model(&self, p: [i32; 3]) -> Option<&'a crate::shapes::Model> {
         self.shapes.models.get(self.region.get(p) as usize)
+    }
+
+    fn shut(&self, p: [i32; 3]) -> bool {
+        self.region.index(p).is_some_and(|i| self.shut[i])
     }
 
     fn surface(&self, p: [i32; 3], above: [i32; 3]) -> Option<(Fluid, i32)> {
@@ -174,18 +287,18 @@ impl<'a> Space<'a> {
         let next = |side: u8| {
             let n = normal(side);
             let q = [p[0] + n[0], p[1] + n[1], p[2] + n[2]];
-            (self.region.get(q), self.model(q))
+            (q, self.region.get(q), self.model(q))
         };
         let hidden = |side: u8| {
-            let (other, neighbour) = next(side);
-            neighbour.is_some_and(|m| m.covers[opposite(side) as usize] || (self.solid_leaves && m.leaves) || (model.merges && other == state))
+            let (q, other, neighbour) = next(side);
+            self.shut(q) || neighbour.is_some_and(|m| m.covers[opposite(side) as usize] || (model.merges && other == state))
         };
         for face in &model.faces {
             if face.flush && hidden(face.side) {
                 continue;
             }
             let mut face = *face;
-            if self.solid_leaves && model.leaves {
+            if self.shut(p) {
                 (face.template, face.holes) = (face.filled, false);
             }
             f(face, model.plant);
@@ -301,13 +414,13 @@ fn samples(cell: V3, face: &Face) -> [V3; POINTS] {
 
 /// Eyes a step can reach, a block apart, for checking a set from where it must still be whole.
 pub fn reachable(region: &Region, shapes: &Shapes, pose: &Pose) -> Vec<[f64; 3]> {
-    let eyes = Space::new(region, shapes, pose.eye, false).eyes();
+    let eyes = Space::new(region, shapes, pose.eye, &Holed::ALL).eyes();
     eyes.into_iter().map(|e| std::array::from_fn(|i| f64::from(e[i]) + f64::from(region.min[i]))).collect()
 }
 
 /// Every face within `RADIUS` that no neighbour hides, seen or not.
-pub fn exposed(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool) -> Vec<Seen> {
-    let space = Space::new(region, shapes, pose.eye, solid_leaves);
+pub fn exposed(region: &Region, shapes: &Shapes, pose: &Pose, holed: &Holed) -> Vec<Seen> {
+    let space = Space::new(region, shapes, pose.eye, holed);
     let mut out = Vec::new();
     for i in 0..region.cells.len() {
         collect(&space, region.position(i), &mut out);
@@ -318,9 +431,7 @@ pub fn exposed(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool
 fn collect(space: &Space, p: [i32; 3], out: &mut Vec<Seen>) {
     let region = space.region;
     let Some(cell) = region.index(p).filter(|&i| region.cells[i] != UNKNOWN) else { return };
-    let corner: V3 = std::array::from_fn(|i| (p[i] - region.min[i]) as f32);
-    let d = sub(corner.map(|v| v + 0.5), space.eye);
-    let distance = dot(d, d).sqrt();
+    let distance = distance(region, p, space.eye);
     if distance > RADIUS {
         return;
     }
@@ -332,8 +443,8 @@ fn collect(space: &Space, p: [i32; 3], out: &mut Vec<Seen>) {
 }
 
 /// The faces of `candidates` seen from any eye within `STEP` blocks in any view turned by up to `TURN` degrees.
-pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool) -> Vec<Seen> {
-    let space = Space::new(region, shapes, pose.eye, solid_leaves);
+pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, holed: &Holed) -> Vec<Seen> {
+    let space = Space::new(region, shapes, pose.eye, holed);
     let candidates = connected(&space);
     let eyes = space.eyes();
     let turns = [0.0, -TURN, TURN];
@@ -495,50 +606,6 @@ pub fn merge(region: &Region, seen: &[Seen], origin: [i32; 3], dark: u8, paint: 
     out
 }
 
-/// W2h candidate, measured on the host only: a merged rectangle may run over faces the watch can be given without a pixel changing, and is then
-/// trimmed to the seen ones it holds. `open`: faces that exist but were seen from no eye, joined at their own light. `covered`: faces inside the
-/// ground, behind a block that covers them, so never drawn whatever their light.
-#[cfg(watch_probe)]
-pub fn merge_over(region: &Region, seen: &[Seen], open: &[Seen], covered: &[Seen], origin: [i32; 3], dark: u8, paint: &impl Paint) -> Vec<Record> {
-    let curve = curve(dark);
-    let mut planes: HashMap<Plane, [Vec<[i32; 4]>; 2]> = HashMap::new();
-    let mut out = Vec::new();
-    for s in seen {
-        let (plane, rect) = lay(region, s, origin, &curve, paint);
-        if s.face.side >= RISING {
-            out.push(record(plane, rect));
-        } else {
-            planes.entry(plane).or_default()[0].push(rect);
-        }
-    }
-    for s in open {
-        let (plane, rect) = lay(region, s, origin, &curve, paint);
-        if let Some(p) = planes.get_mut(&plane) {
-            p[1].push(rect);
-        }
-    }
-    let mut any_light: HashMap<(u8, i32, Material, bool), Vec<[i32; 4]>> = HashMap::new();
-    for s in covered {
-        let ((side, depth, material, _, holes), rect) = lay(region, s, origin, &curve, paint);
-        any_light.entry((side, depth, material, holes)).or_default().push(rect);
-    }
-    for (plane @ (side, depth, material, _, holes), [need, fill]) in planes {
-        let mut all = need.clone();
-        all.extend(fill);
-        all.extend(any_light.get(&(side, depth, material, holes)).into_iter().flatten());
-        let over: Vec<[i32; 4]> = join(all)
-            .into_iter()
-            .filter_map(|u| {
-                let inside = need.iter().filter(|r| r[0] >= u[0] && r[1] >= u[1] && r[2] <= u[2] && r[3] <= u[3]);
-                inside.copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
-            })
-            .collect();
-        let plain = join(need);
-        out.extend(if over.len() < plain.len() { over } else { plain }.into_iter().map(|r| record(plane, r)));
-    }
-    out
-}
-
 /// Rectangles joined along one axis and then the other, in the order that leaves fewer.
 fn join(mut rects: Vec<[i32; 4]>) -> Vec<[i32; 4]> {
     rects.sort_unstable();
@@ -559,19 +626,37 @@ fn join(mut rects: Vec<[i32; 4]>) -> Vec<[i32; 4]> {
     if a.len() <= b.len() { a } else { b }
 }
 
-/// The set within `limit` records: whole if it fits, else cut in the order of `Cut`.
-/// `open` are the faces seen with holes in the leaves, `closed` gives those seen with solid ones.
-pub fn within(region: &Region, open: Vec<Seen>, closed: impl FnOnce() -> Vec<Seen>, pose: &Pose, dark: u8, paint: &impl Paint, limit: impl Into<Limit>) -> (Vec<Record>, Cut) {
+/// The set within `limit` records: whole if it fits, else cut in the order of `Cut`. `found` are the faces `search` gives for `leaves.first()`;
+/// `leaves` takes the radius the set took.
+#[allow(clippy::too_many_arguments)]
+pub fn within(
+    region: &Region,
+    shapes: &Shapes,
+    found: Vec<Seen>,
+    mut search: impl FnMut(&Holed) -> Vec<Seen>,
+    pose: &Pose,
+    dark: u8,
+    paint: &impl Paint,
+    limit: impl Into<Limit>,
+    leaves: &mut Leaves,
+) -> (Vec<Record>, Cut) {
     let Limit { solid, all: limit } = limit.into();
     let zero = origin(pose);
-    let mut cut = Cut { radius: RADIUS, ..Cut::default() };
-    let records = merge(region, &open, zero, dark, paint);
-    if records.len() <= solid.min(limit) {
-        return (records, cut);
-    }
-    cut.solid_leaves = true;
-    let mut seen = closed();
-    let mut records = merge(region, &seen, zero, dark, paint);
+    let mut made: [Option<(Vec<Seen>, Vec<Record>)>; LEAF_RADII.len()] = Default::default();
+    let mut found = Some((leaves.first(), found));
+    let mut make = |i: usize, made: &mut [Option<(Vec<Seen>, Vec<Record>)>; LEAF_RADII.len()]| {
+        if made[i].is_none() {
+            let seen = found.take_if(|f| f.0 == i).map_or_else(|| search(&leaves.holed(i)), |f| f.1);
+            let records = merge(region, &seen, zero, dark, paint);
+            made[i] = Some((seen, records));
+        }
+        made[i].as_ref().map_or(0, |m| m.1.len())
+    };
+    let step = leaves.choose(solid.min(limit), |i| make(i, &mut made));
+    make(step, &mut made);
+    let (mut seen, mut records) = made[step].take().unwrap_or_default();
+    leaves.take(step, region, shapes, pose.eye);
+    let mut cut = Cut { leaves: LEAF_RADII[step], ..Cut::default() };
     if records.len() > limit {
         // plants are never merged: each left out is one record less
         let over = records.len() - limit;

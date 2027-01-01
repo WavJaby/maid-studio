@@ -1,6 +1,6 @@
-//! The W2h candidates on made-up places.
-use watch_host::candidates::{Chooser, Kinds, STEPS, cut, distance, flips, leaf_states, missing};
-use watch_host::faces::{LIMIT, Paint, REACH, merge, origin, exposed};
+//! The leaf rule's picture and the water candidate on made-up places.
+use watch_host::candidates::{Kinds, missing};
+use watch_host::faces::{Holed, Paint, REACH, merge, origin, exposed};
 use watch_host::scene::{Pose, Quad, Region, Sprite, State};
 use watch_host::shapes::Shapes;
 
@@ -53,32 +53,25 @@ fn thicket([_, y, z]: [i32; 3]) -> u16 {
 #[test]
 fn a_near_holed_leaf_keeps_the_face_of_the_solid_one_behind_it() {
     let (region, kinds, pose) = place(thicket);
-    let mixed = kinds.leaves(&region, pose.eye, |_, d| d <= 5.0);
-    let seen = kinds.seen(&mixed, &pose);
+    let holed = Holed { radius: 5.0, kept: None };
+    let seen = kinds.seen(&region, &pose, &holed);
+    let distance = |[x, y, z]: [i32; 3]| {
+        let d = [x, y, z].map(f64::from);
+        ((d[0] + 0.5 - pose.eye[0]).powi(2) + (d[1] + 0.5 - pose.eye[1]).powi(2) + (d[2] + 0.5 - pose.eye[2]).powi(2)).sqrt()
+    };
     // a solid leaf right behind a holed one: its face toward the eye is there
     let far = seen.iter().any(|s| {
         let p = region.position(s.cell as usize);
-        !s.face.holes && s.face.side == 2 && kinds.is_leaf(mixed.cells[s.cell as usize]) && distance([p[0], p[1], p[2] - 1], pose.eye) <= 5.0 && distance(p, pose.eye) > 5.0
+        !s.face.holes && s.face.side == 2 && region.cells[s.cell as usize] == LEAVES && distance([p[0], p[1], p[2] - 1]) <= 5.0 && distance(p) > 5.0
     });
     assert!(far);
     // and no pixel is missing against all faces of the same scene
-    let set = merge(&mixed, &seen, origin(&pose), 0, &Day);
-    let truth = merge(&mixed, &exposed(&mixed, &kinds.shapes, &pose, false), origin(&pose), 0, &Day);
-    assert_eq!(missing(&kinds, &sprites(), &mixed, &set, &truth, &pose)[0], 0);
+    let set = merge(&region, &seen, origin(&pose), 0, &Day);
+    let truth = merge(&region, &exposed(&region, &kinds.shapes, &pose, &holed), origin(&pose), 0, &Day);
+    assert_eq!(missing(&kinds, &sprites(), &region, &set, &truth, &pose)[0], 0);
     // the check sees a loss
-    let less: Vec<_> = set.iter().copied().filter(|r| !kinds.is_leaf(LEAVES) || r.holes).collect();
-    assert!(missing(&kinds, &sprites(), &mixed, &less, &truth, &pose)[0] > 0);
-}
-
-#[test]
-fn a_radius_past_everything_is_today_and_radius_0_is_solid_leaves() {
-    let (region, kinds, pose) = place(thicket);
-    let all = kinds.leaves(&region, pose.eye, |_, _| true);
-    assert_eq!(kinds.seen(&all, &pose), kinds.seen(&region, &pose));
-    let none = kinds.leaves(&region, pose.eye, |_, _| false);
-    let today = watch_host::faces::visible(&region, &kinds.shapes, &pose, true);
-    let records = |r: &Region, s: &[watch_host::faces::Seen]| merge(r, s, origin(&pose), 0, &Day).len();
-    assert_eq!(records(&none, &kinds.seen(&none, &pose)), records(&region, &today));
+    let less: Vec<_> = set.iter().copied().filter(|r| r.holes).collect();
+    assert!(missing(&kinds, &sprites(), &region, &less, &truth, &pose)[0] > 0);
 }
 
 #[test]
@@ -93,8 +86,8 @@ fn water_and_stained_glass_show_what_is_behind_them() {
         _ => AIR,
     });
     pose.pitch = 30.0;
-    let through = kinds.seen_through(&region, &pose);
-    let today = kinds.seen(&region, &pose);
+    let through = kinds.seen_through(&region, &pose, &Holed::ALL);
+    let today = kinds.seen(&region, &pose, &Holed::ALL);
     let bed = |s: &[watch_host::faces::Seen]| s.iter().any(|s| region.position(s.cell as usize)[0] < 0 && region.cells[s.cell as usize] == STONE);
     let wall = |s: &[watch_host::faces::Seen]| s.iter().any(|s| region.position(s.cell as usize)[2] == 8);
     assert!(!bed(&today) && bed(&through));
@@ -102,43 +95,4 @@ fn water_and_stained_glass_show_what_is_behind_them() {
     let records = merge(&region, &through, origin(&pose), 0, &Day);
     assert!(kinds.blended(&records) > 0 && kinds.blended(&records) < records.len());
     assert!(through.iter().any(|s| region.cells[s.cell as usize] == WATER && s.face.side == 1));
-}
-
-#[test]
-fn the_radius_steps_down_at_once_and_up_only_with_room() {
-    let mut chooser = Chooser::new(0.0, 100);
-    chooser.limit = 1000;
-    let top = STEPS.len() - 1;
-    // first set: the largest that fits
-    assert_eq!(chooser.choose(|i| if i <= 5 { 900 } else { 1100 }), 5);
-    // still fits, and the next would fit but leaves no room
-    assert_eq!(chooser.choose(|i| if i <= 5 { 990 } else { 950 }), 5);
-    // it does not fit: down at once
-    assert_eq!(chooser.choose(|i| if i <= 2 { 800 } else { 1001 }), 2);
-    // room for all
-    assert_eq!(chooser.choose(|_| 100), top);
-    // nothing fits: all solid
-    assert_eq!(chooser.choose(|_| 2000), 0);
-}
-
-#[test]
-fn a_margin_keeps_a_leaf_holed_as_the_eye_moves_back_and_forth() {
-    let (region, kinds, pose) = place(thicket);
-    let run = |margin: f32| {
-        let mut chooser = Chooser::new(margin, 0);
-        let mut before = Default::default();
-        let mut changed = 0;
-        for eye_z in [0.5, 0.9, 0.5, 0.9, 0.5] {
-            let eye = [0.5, 0.5, eye_z];
-            let mixed = kinds.leaves(&region, eye, |p, d| chooser.holed(6.0, p, d));
-            let now = leaf_states(&kinds, &mixed, &kinds.seen(&mixed, &Pose { eye, ..pose }));
-            changed += flips(&before, &now);
-            before = now;
-            chooser.made(&kinds, &region, eye, 2);
-        }
-        changed
-    };
-    assert!(run(1.0) < run(0.0), "{} {}", run(1.0), run(0.0));
-    let (set, _) = cut(&region, kinds.seen(&region, &pose), || kinds.seen(&kinds.leaves(&region, pose.eye, |_, _| false), &pose), &pose, 0, &Day);
-    assert!(set.len() <= LIMIT);
 }

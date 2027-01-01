@@ -3,7 +3,7 @@
 //! 2 blocks and 30 degrees away), `COLOUR` (how far the palette's colours are from the textures', of 255: mean of the set's textures and the
 //! worst one; with this place's palette and with the first place's, as after a walk) and writes <scene>-watch.png beside the dump. Env DROP=n leaves out every nth record: the check must see it; no picture then.
 use watch_host::draw::{Flat, Picture, SIDE, draw, holes};
-use watch_host::faces::{self, LIMIT, Material, Record, TURN};
+use watch_host::faces::{self, Holed, LIMIT, Leaves, Material, Record, TURN};
 use watch_host::scene::{Pose, Scene};
 use watch_host::set::{self, View};
 use watch_host::shapes::Shapes;
@@ -35,8 +35,8 @@ impl Place {
         (flats.collect(), textures)
     }
     /// All faces no neighbour hides, seen or not.
-    fn whole(&self, solid_leaves: bool) -> (Vec<Flat>, Vec<[u8; 256]>) {
-        let open = faces::exposed(&self.view.region, &self.view.shapes, &self.view.pose, solid_leaves);
+    fn whole(&self, holed: &Holed) -> (Vec<Flat>, Vec<[u8; 256]>) {
+        let open = faces::exposed(&self.view.region, &self.view.shapes, &self.view.pose, holed);
         self.loose(&faces::merge(&self.view.region, &open, faces::origin(&self.view.pose), self.view.dark, &self.scene))
     }
 }
@@ -66,18 +66,21 @@ fn main() {
 fn report(path: &str, place: &Place, first: &Palette, drop: usize) {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path).trim_end_matches(".scene");
     let view = &place.view;
-    let make = |limit| set::finish(view, set::find(view), &place.scene, &place.palette, &mut Slots::default(), limit);
+    let make = |limit| {
+        let mut leaves = Leaves::default();
+        set::finish(view, set::find(view, &leaves), &place.scene, &place.palette, &mut Slots::default(), limit, &mut leaves)
+    };
     let mut runs: Vec<_> = (0..9).map(|_| make(LIMIT)).collect();
     runs.sort_by(|a, b| a.times.total().total_cmp(&b.times.total()));
     let worst = runs[8].times.total();
     let set = runs.swap_remove(4);
     let all = make(usize::MAX);
     println!(
-        "SET {name} find={:.1} again={:.1} merge={:.1} textures={:.1} total={:.1} max={worst:.1} open={} seen={} merged={} records={} holed={} slots={} short={} solid_leaves={} plants_cut={} radius={} records_cut={} dropped_quads={}",
+        "SET {name} find={:.1} again={:.1} merge={:.1} textures={:.1} total={:.1} max={worst:.1} open={} seen={} merged={} records={} holed={} slots={} short={} leaf_radius={} plants_cut={} radius={} records_cut={} dropped_quads={}",
         set.times.find, set.times.again, set.times.merge, set.times.textures, set.times.total(),
-        faces::exposed(&view.region, &view.shapes, &view.pose, false).len(),
+        faces::exposed(&view.region, &view.shapes, &view.pose, &Holed::ALL).len(),
         set.seen, all.records.len(), set.records.len(), set.holed(), set.textures.new.len(), set.textures.short,
-        set.cut.solid_leaves, set.cut.plants, set.cut.radius, set.cut.records, view.shapes.dropped,
+        set.cut.leaves, set.cut.plants, set.cut.radius, set.cut.records, view.shapes.dropped,
     );
     let error = |palette: &Palette| {
         let of = |m: &Material| {
@@ -96,13 +99,16 @@ fn report(path: &str, place: &Place, first: &Palette, drop: usize) {
         slots[*slot as usize] = *texels;
     }
     let sent: Vec<Flat> = keep(&set.records).iter().map(|r| Flat::read(&r.bytes(set.textures.slots[&r.material]))).collect();
-    let solid = {
-        let seen = faces::visible(&view.region, &view.shapes, &view.pose, true);
-        faces::merge(&view.region, &seen, set.origin, view.dark, &place.scene)
+    // all leaves solid, and near ones holed beside far solid ones: there a holed leaf must leave the solid one its face
+    let under = |radius| {
+        let holed = Holed { radius, kept: None };
+        let seen = faces::visible(&view.region, &view.shapes, &view.pose, &holed);
+        (faces::merge(&view.region, &seen, set.origin, view.dark, &place.scene), place.whole(&holed))
     };
-    let (open, closed) = (place.whole(false), place.whole(true));
-    let truth = if set.cut.solid_leaves { &closed } else { &open };
-    let cases = [("uncut", place.loose(&keep(&all.records)), &open), ("uncut-solid", place.loose(&keep(&solid)), &closed), ("sent", (sent, slots), truth)];
+    let (solid, closed) = under(0.0);
+    let (near, mixed) = under(faces::LEAF_RADII[1]);
+    let (open, sent_truth) = (place.whole(&Holed::ALL), place.whole(&Holed { radius: set.cut.leaves, kept: None }));
+    let cases = [("uncut", place.loose(&keep(&all.records)), &open), ("uncut-solid", place.loose(&keep(&solid)), &closed), ("uncut-near", place.loose(&keep(&near)), &mixed), ("sent", (sent, slots), &sent_truth)];
     // spread over the eyes a step reaches, each with another turn
     let eyes = faces::reachable(&view.region, &view.shapes, &view.pose);
     let turns = [[0.0, 0.0], [TURN, 0.0], [-TURN, 0.0], [0.0, TURN], [0.0, -TURN], [TURN, TURN], [-TURN, TURN], [TURN, -TURN], [-TURN, -TURN]];
@@ -121,7 +127,7 @@ fn report(path: &str, place: &Place, first: &Palette, drop: usize) {
         println!("HOLES {name} {label} records={} centre={} worst={} mean={:.1} eyes={}", records.0.len(), missing[0], edge.iter().max().unwrap_or(&0), edge.iter().sum::<usize>() as f64 / edge.len() as f64, eyes.len());
     }
     if drop == 0 {
-        save(&format!("{}-watch.png", path.trim_end_matches(".scene")), &show(&cases[2].1, &view.pose));
+        save(&format!("{}-watch.png", path.trim_end_matches(".scene")), &show(&cases[3].1, &view.pose));
     }
 }
 

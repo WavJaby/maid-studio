@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# W2h (plan/mods/watch): numbers for leaves by distance, water seen through and merging over hidden faces. Measurement only, nothing of it is in the mod.
+# W2h and W2k (plan/mods/watch): numbers for the mod's leaf rule over w2g's walk, and for water seen through (measurement only, not in the mod).
 # One hidden game run stores the blocks around w2g's walk and the river of `forest`, and once more with stained glass added; then the host sweep runs over
 # the dumps, with no game. Start through .agents/skills/leased-gate/leased.sh (the times need the PC to itself). `sweep`: only the sweep over the last dumps,
 # `build`: compile only. REC=<walk recording> (default: the main checkout's .tmp/pm/far/final-walk.rec). Env: lib.sh.
@@ -17,12 +17,9 @@ sweep(){
   start=$(date +%s)
   "$exe" walk "$(cygpath -m "$W/walk.scene")" "$(cygpath -m "$W/poses.tsv")" > "$W/walk.txt" 2> "$W/sweep.log" || fail "walk sweep, see $W/sweep.log"
   "$exe" river "$(cygpath -m "$W/walk.scene")" "$(cygpath -m "$W/glass.scene")" > "$W/river.txt" 2>> "$W/sweep.log" || fail "river sweep, see $W/sweep.log"
-  # pixels of the hidden-face merge by kind of filler, and the search with no water against all faces; no times
-  "$exe" diag "$(cygpath -m "$W/walk.scene")" "$(cygpath -m "$W/poses.tsv")" > "$W/diag.txt" 2>> "$W/sweep.log" || fail "diag, see $W/sweep.log"
-  grep '^diag total' "$W/diag.txt" | sed 's/^/note /'
   echo "note sweep_s=$(($(date +%s) - start)) sets=$(wc -l < "$W/poses.tsv") rec=$(sha256sum "$REC" | cut -d' ' -f1)"
   grep -h '^SUM\|^note' "$W/walk.txt" "$W/river.txt" | sed 's/^/note /'
-  verdict "$(grep -q '^SUM walk today' "$W/walk.txt" && grep -q '^SUM glass through' "$W/river.txt" && echo 1)" "sweep ran: $(grep -c '^SUM' "$W/walk.txt") walk and $(grep -c '^SUM' "$W/river.txt") river rows"
+  verdict "$(grep -q '^SUM walk rule ' "$W/walk.txt" && grep -q '^SUM glass through' "$W/river.txt" && echo 1)" "sweep ran: $(grep -c '^SUM' "$W/walk.txt") walk and $(grep -c '^SUM' "$W/river.txt") river rows"
 }
 [ "${1:-}" != sweep ] || { sweep; [ -z "$BAD" ] && exit 0 || exit 1; }
 

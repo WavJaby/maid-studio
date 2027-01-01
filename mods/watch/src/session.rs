@@ -504,7 +504,7 @@ impl Session {
         }
         r.set_id += 1;
         r.tally.faces.push(set.records.len());
-        r.tally.solid += usize::from(set.cut.solid_leaves);
+        r.tally.solid += usize::from(set.cut.leaves < crate::faces::RADIUS);
         r.set.extend(set.textures.new.chunks(TEXTURES).map(wire::textures));
         r.set.push_back(wire::faces(r.set_id, set.origin, set.records.iter().map(|f| (*f, set.textures.slots[&f.material]))));
     }

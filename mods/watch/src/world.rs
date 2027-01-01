@@ -1,5 +1,5 @@
 //! The mod side of the face sets: keeps the cells around the player current, answers what a set asks, runs the thread that makes them.
-use crate::faces::{self, Limit, REACH};
+use crate::faces::{self, Leaves, Limit, REACH};
 use crate::link;
 #[cfg(watch_probe)]
 use crate::scene::Scene;
@@ -383,7 +383,7 @@ impl Count {
         let parts = [of(|s| s.times.find), of(|s| s.times.again), of(|s| s.times.merge), of(|s| s.times.textures), of(|s| s.times.total())];
         let counts = [of(|s| s.seen as f64), of(|s| s.records.len() as f64), of(|s| s.holed() as f64), of(|s| s.textures.slots.len() as f64), of(|s| s.textures.new.len() as f64), of(|s| s.cut.records as f64), of(|s| s.cut.plants as f64)];
         say!(
-            "LIVE seconds={seconds:.1} sets={} whole_ms={} find_ms={} again_ms={} merge_ms={} textures_ms={} thread_ms={} seen={} records={} holed={} slots={} new_textures={} cut_records={} short={} solid_sets={} plants_cut={} radius={} read_ms={} reads={} cells_read={} answer_ms={}",
+            "LIVE seconds={seconds:.1} sets={} whole_ms={} find_ms={} again_ms={} merge_ms={} textures_ms={} thread_ms={} seen={} records={} holed={} slots={} new_textures={} cut_records={} short={} solid_sets={} leaf_radius={} plants_cut={} radius={} read_ms={} reads={} cells_read={} answer_ms={}",
             self.sets.len(),
             spread(&mut self.whole),
             parts[0],
@@ -398,7 +398,8 @@ impl Count {
             counts[4],
             counts[5],
             self.sets.iter().map(|s| s.textures.short).sum::<usize>(),
-            self.sets.iter().filter(|s| s.cut.solid_leaves).count(),
+            self.sets.iter().filter(|s| s.cut.leaves < faces::RADIUS).count(),
+            self.sets.iter().map(|s| s.cut.leaves).fold(faces::RADIUS, f32::min),
             counts[6],
             self.sets.iter().map(|s| s.cut.radius).fold(faces::RADIUS, f32::min),
             spread(&mut self.reads),
@@ -420,13 +421,15 @@ fn some(tints: impl Iterator<Item = u32>) -> Vec<u32> {
 
 fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
     let mut slots = Slots::default();
+    // the place's, whoever watches
+    let mut leaves = Leaves::default();
     // the session's, from the first set's surroundings; a new world starts a new thread
     let mut palette: Option<Arc<Palette>> = None;
     let mut last = 0;
     while let Ok(job) = work.recv() {
         let answer = match job {
             Work::Find(view) => {
-                let found = set::find(&view);
+                let found = set::find(&view, &leaves);
                 Answer::Found(Box::new(view), found)
             }
             Work::Finish(view, found, paints, session, limit) => {
@@ -435,7 +438,7 @@ fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
                     (slots, last) = (Slots::default(), session);
                 }
                 let palette = palette.get_or_insert_with(|| Arc::new(set::palette(&view.shapes, &view.sprites, &some(paints.tints.values().copied()))));
-                let set = set::finish(&view, found, &paints, palette, &mut slots, limit);
+                let set = set::finish(&view, found, &paints, palette, &mut slots, limit, &mut leaves);
                 Answer::Done(set, session, Arc::clone(palette))
             }
         };

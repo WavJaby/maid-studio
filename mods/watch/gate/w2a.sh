@@ -31,7 +31,7 @@ report(){
   for p in $PLACES; do
     line=$(grep "^SET $p " "$W/report.txt")
     verdict "$(awk -v r="$(echo "$line" | field records)" -v t="$(echo "$line" | field total)" -v w=$WHOLE 'BEGIN{print (r > 0 && r <= 1500 && t <= w)}')" "set $p: ${line#SET $p }"
-    for kind in uncut uncut-solid; do
+    for kind in uncut uncut-solid uncut-near; do
       line=$(grep "^HOLES $p $kind " "$W/report.txt"); worst=$(echo "$line" | field worst)
       verdict "$([ -n "$worst" ] && [ "$worst" -le $HOLES ] && [ "$(echo "$line" | field centre)" = 0 ] && echo 1)" "holes $p $kind: ${line#HOLES $p $kind }"
     done

@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const MOD: &str = "horizon_watch";
-/// Settings: the permission, and the faces above which leaves turn solid.
+/// Settings: the permission, and the faces above which far leaves turn solid.
 pub const REMOTE: &str = "remote";
 pub const SOLID: &str = "solid_leaves";
 /// The faces a set has at most, and the quality of the cube's JPEG files.
@@ -163,7 +163,7 @@ pub fn break_rule(rule: &str) {
     let rule = ["order", "refresh", "standing", "cap", "giveup", "step", "need"].into_iter().find(|r| *r == rule).unwrap_or("");
     with(|l| l.session.broken = rule);
 }
-/// Faces above which leaves turn solid, and the faces of a set at most.
+/// Faces above which far leaves turn solid, and the faces of a set at most.
 pub fn limit() -> crate::faces::Limit {
     crate::faces::Limit { solid: LEAVES.load(Relaxed), all: ALL.load(Relaxed).min(crate::faces::LIMIT) }
 }

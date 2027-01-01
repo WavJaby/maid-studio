@@ -1,5 +1,5 @@
 //! One face set from the world as it is: find, ask the game for light and colours of what was found, merge, give out texture slots.
-use crate::faces::{self, Cut, Limit, Material, Paint, Record, Seen};
+use crate::faces::{self, Cut, Leaves, Limit, Material, Paint, Record, Seen};
 use crate::scene::{Pose, Region, Sprite};
 use crate::shapes::Shapes;
 use crate::textures::{Assigned, Palette, Slots, compose};
@@ -19,14 +19,15 @@ pub struct View {
 
 /// The faces seen, before light and colour are known.
 pub struct Found {
-    pub open: Vec<Seen>,
+    pub seen: Vec<Seen>,
     pub ms: f64,
 }
 
-pub fn find(view: &View) -> Found {
+/// The search `finish` starts from, under the widest leaf radius the set may take.
+pub fn find(view: &View, leaves: &Leaves) -> Found {
     let start = Instant::now();
-    let open = faces::visible(&view.region, &view.shapes, &view.pose, false);
-    Found { open, ms: ms(start) }
+    let seen = faces::visible(&view.region, &view.shapes, &view.pose, &leaves.holed(leaves.first()));
+    Found { seen, ms: ms(start) }
 }
 
 fn ms(since: Instant) -> f64 {
@@ -43,8 +44,8 @@ pub struct Paints {
 impl Found {
     /// The cells whose light and the (cell, tint index) pairs whose colour the set needs, each once.
     pub fn wants(&self) -> (Vec<u32>, Vec<(u32, i32)>) {
-        let mut lit: Vec<u32> = self.open.iter().map(|s| s.lit).collect();
-        let mut tinted: Vec<(u32, i32)> = self.open.iter().filter_map(|s| Some((s.cell, s.face.tint?))).collect();
+        let mut lit: Vec<u32> = self.seen.iter().map(|s| s.lit).collect();
+        let mut tinted: Vec<(u32, i32)> = self.seen.iter().filter_map(|s| Some((s.cell, s.face.tint?))).collect();
         lit.sort_unstable();
         lit.dedup();
         tinted.sort_unstable();
@@ -72,7 +73,7 @@ pub struct Set {
     pub times: Times,
 }
 
-/// Milliseconds by part. `again` = the second search with solid leaves, only when the limit asks for it.
+/// Milliseconds by part. `again` = the searches under smaller leaf radii, only when the limit asks for them.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Times {
     pub find: f64,
@@ -93,16 +94,17 @@ impl Times {
     }
 }
 
-pub fn finish(view: &View, found: Found, paint: &impl Paint, palette: &Palette, slots: &mut Slots, limit: impl Into<Limit>) -> Set {
+#[allow(clippy::too_many_arguments)]
+pub fn finish(view: &View, found: Found, paint: &impl Paint, palette: &Palette, slots: &mut Slots, limit: impl Into<Limit>, leaves: &mut Leaves) -> Set {
     let start = Instant::now();
-    let (seen, mut again) = (found.open.len(), 0.0);
-    let closed = || {
+    let (seen, mut again) = (found.seen.len(), 0.0);
+    let search = |holed: &faces::Holed| {
         let start = Instant::now();
-        let seen = faces::visible(&view.region, &view.shapes, &view.pose, true);
-        again = ms(start);
+        let seen = faces::visible(&view.region, &view.shapes, &view.pose, holed);
+        again += ms(start);
         seen
     };
-    let (records, cut) = faces::within(&view.region, found.open, closed, &view.pose, view.dark, paint, limit);
+    let (records, cut) = faces::within(&view.region, &view.shapes, found.seen, search, &view.pose, view.dark, paint, limit, leaves);
     let merge = ms(start) - again;
     let start = Instant::now();
     let textures = slots.assign(records.iter().map(|r| r.material), |m: Material| {
