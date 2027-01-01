@@ -443,39 +443,92 @@ pub fn origin(pose: &Pose) -> [i32; 3] {
     [x, y - 1.61, z].map(|v| v.floor() as i32)
 }
 
+/// The plane a face lies in and what keeps it from merging with another: side, depth, texture, light, holes; and its rectangle there. Both in 1/16 from `origin`.
+type Plane = (u8, i32, Material, u8, bool);
+fn lay(region: &Region, s: &Seen, origin: [i32; 3], curve: &[f32], paint: &impl Paint) -> (Plane, [i32; 4]) {
+    let p = region.position(s.cell as usize);
+    let from: [i32; 3] = std::array::from_fn(|i| (p[i] - origin[i]) * CELL);
+    let face = &s.face;
+    let [a, b] = plane_axes(face.side);
+    let light = curve[paint.light(s.lit) as usize].max(brightness(0, face.glow, 0));
+    let material = Material { template: face.template, tint: face.tint.map(|t| coarse(paint.tint(s.cell, t))) };
+    let rect = [from[a] + face.rect[0], from[b] + face.rect[1], from[a] + face.rect[2], from[b] + face.rect[3]];
+    ((face.side, from[axis(face.side)] + face.depth, material, level(face, light), face.holes), rect)
+}
+
+fn curve(dark: u8) -> Vec<f32> {
+    (0..=255u8).map(|l| brightness(l >> 4, l & 15, dark)).collect()
+}
+
+fn record((side, depth, material, light, holes): Plane, r: [i32; 4]) -> Record {
+    let at = match side {
+        0 | 1 => [r[0], r[1], depth],
+        4 | 5 => [depth, r[0], r[1]],
+        _ => [r[0], depth, r[1]],
+    };
+    let direction = [4, 5, 2, 3, 0, 1, 6, 7][side as usize];
+    Record { at, direction, holes, light, width: r[2] - r[0], height: r[3] - r[1], material }
+}
+
 /// Joins faces of one plane, texture, light and kind into records, `origin` being their zero.
 pub fn merge(region: &Region, seen: &[Seen], origin: [i32; 3], dark: u8, paint: &impl Paint) -> Vec<Record> {
-    let curve: Vec<f32> = (0..=255u8).map(|l| brightness(l >> 4, l & 15, dark)).collect();
-    let mut planes: HashMap<(u8, i32, Material, u8, bool), Vec<[i32; 4]>> = HashMap::new();
+    let curve = curve(dark);
+    let mut planes: HashMap<Plane, Vec<[i32; 4]>> = HashMap::new();
     let mut out = Vec::new();
-    let wire = |side: u8, depth: i32, [u, v]: [i32; 2]| match side {
-        0 | 1 => [u, v, depth],
-        4 | 5 => [depth, u, v],
-        _ => [u, depth, v],
-    };
-    let direction = |side: u8| [4, 5, 2, 3, 0, 1, 6, 7][side as usize];
     for s in seen {
-        let p = region.position(s.cell as usize);
-        let from: [i32; 3] = std::array::from_fn(|i| (p[i] - origin[i]) * CELL);
-        let face = &s.face;
-        let [a, b] = plane_axes(face.side);
-        let light = curve[paint.light(s.lit) as usize].max(brightness(0, face.glow, 0));
-        let material = Material { template: face.template, tint: face.tint.map(|t| coarse(paint.tint(s.cell, t))) };
-        let rect = [from[a] + face.rect[0], from[b] + face.rect[1], from[a] + face.rect[2], from[b] + face.rect[3]];
-        let depth = from[axis(face.side)] + face.depth;
-        let light = level(face, light);
-        if face.side >= RISING {
-            let at = wire(face.side, depth, [rect[0], rect[1]]);
-            out.push(Record { at, direction: direction(face.side), holes: face.holes, light, width: rect[2] - rect[0], height: rect[3] - rect[1], material });
+        let (plane, rect) = lay(region, s, origin, &curve, paint);
+        if s.face.side >= RISING {
+            out.push(record(plane, rect));
         } else {
-            planes.entry((face.side, depth, material, light, face.holes)).or_default().push(rect);
+            planes.entry(plane).or_default().push(rect);
         }
     }
-    for ((side, depth, material, light, holes), rects) in planes {
-        for r in join(rects) {
-            let at = wire(side, depth, [r[0], r[1]]);
-            out.push(Record { at, direction: direction(side), holes, light, width: r[2] - r[0], height: r[3] - r[1], material });
+    for (plane, rects) in planes {
+        out.extend(join(rects).into_iter().map(|r| record(plane, r)));
+    }
+    out
+}
+
+/// W2h candidate, measured on the host only: a merged rectangle may run over faces the watch can be given without a pixel changing, and is then
+/// trimmed to the seen ones it holds. `open`: faces that exist but were seen from no eye, joined at their own light. `covered`: faces inside the
+/// ground, behind a block that covers them, so never drawn whatever their light.
+#[cfg(watch_probe)]
+pub fn merge_over(region: &Region, seen: &[Seen], open: &[Seen], covered: &[Seen], origin: [i32; 3], dark: u8, paint: &impl Paint) -> Vec<Record> {
+    let curve = curve(dark);
+    let mut planes: HashMap<Plane, [Vec<[i32; 4]>; 2]> = HashMap::new();
+    let mut out = Vec::new();
+    for s in seen {
+        let (plane, rect) = lay(region, s, origin, &curve, paint);
+        if s.face.side >= RISING {
+            out.push(record(plane, rect));
+        } else {
+            planes.entry(plane).or_default()[0].push(rect);
         }
+    }
+    for s in open {
+        let (plane, rect) = lay(region, s, origin, &curve, paint);
+        if let Some(p) = planes.get_mut(&plane) {
+            p[1].push(rect);
+        }
+    }
+    let mut any_light: HashMap<(u8, i32, Material, bool), Vec<[i32; 4]>> = HashMap::new();
+    for s in covered {
+        let ((side, depth, material, _, holes), rect) = lay(region, s, origin, &curve, paint);
+        any_light.entry((side, depth, material, holes)).or_default().push(rect);
+    }
+    for (plane @ (side, depth, material, _, holes), [need, fill]) in planes {
+        let mut all = need.clone();
+        all.extend(fill);
+        all.extend(any_light.get(&(side, depth, material, holes)).into_iter().flatten());
+        let over: Vec<[i32; 4]> = join(all)
+            .into_iter()
+            .filter_map(|u| {
+                let inside = need.iter().filter(|r| r[0] >= u[0] && r[1] >= u[1] && r[2] <= u[2] && r[3] <= u[3]);
+                inside.copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+            })
+            .collect();
+        let plain = join(need);
+        out.extend(if over.len() < plain.len() { over } else { plain }.into_iter().map(|r| record(plane, r)));
     }
     out
 }

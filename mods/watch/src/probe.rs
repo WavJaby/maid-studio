@@ -154,6 +154,7 @@ fn command(host: &mut dyn ClientHost, line: &str) {
         "keep" => blocks::keep(host),
         "check" => blocks::check(host, rest),
         "dump" => world::dump(host, rest),
+        "box" => world::dump_box(host, rest),
         "live" => world::live(rest != "off"),
         "measure" => {
             let (label, seconds) = rest.split_once(' ').unwrap_or((rest, "8"));
