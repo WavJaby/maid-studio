@@ -144,6 +144,14 @@ impl Standin {
             }
             "drop" => self.drop[usize::from(rest == "far")] = Some(None),
             "hello" => self.hello(),
+            // pressed and released within one tick
+            "tapjump" => {
+                for jump in [true, false] {
+                    (self.input.jump, self.input.seq) = (jump, self.input.seq + 1);
+                    let message = watch::input(&self.input);
+                    self.answer(message);
+                }
+            }
             "device" => {
                 self.tell(&format!(r#"{{"type":"device","connected":{}}}"#, rest == "on"));
                 if rest == "on" {

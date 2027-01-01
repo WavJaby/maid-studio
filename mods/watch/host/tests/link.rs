@@ -646,3 +646,42 @@ fn a_set_the_watch_counted_and_did_not_show_goes_again_as_a_new_one() {
     (0..60).for_each(|_| b.tick());
     assert_eq!(b.kinds().len(), 4, "a shown set is not sent again");
 }
+
+#[test]
+fn a_press_released_within_one_tick_counts_for_exactly_that_tick() {
+    let mut b = Bench::new();
+    b.session.acts();
+    let send = |b: &mut Bench, jump: bool, t: u64| b.session.receive(&watch::input(&Input { jump, ..input(1, 0) }), ms(t));
+    let held = |b: &mut Bench| b.session.acts().into_iter().filter_map(|a| if let Act::Control { input, .. } = a { Some(input.jump) } else { None }).next_back();
+    // press and release in one tick: one tick of jump, then off, without a further input
+    send(&mut b, true, 0);
+    send(&mut b, false, 10);
+    assert_eq!(held(&mut b), Some(true));
+    assert_eq!(held(&mut b), Some(false));
+    assert_eq!(held(&mut b), None);
+    // and when the next tick has an input of its own, that rules
+    send(&mut b, true, 100);
+    send(&mut b, false, 110);
+    assert_eq!(held(&mut b), Some(true));
+    send(&mut b, false, 150);
+    assert_eq!((held(&mut b), held(&mut b)), (Some(false), None));
+    // held over ticks: held, and no tick more after the release
+    send(&mut b, true, 200);
+    assert_eq!((held(&mut b), held(&mut b)), (Some(true), None));
+    send(&mut b, true, 250);
+    assert_eq!(held(&mut b), Some(true));
+    send(&mut b, false, 300);
+    assert_eq!((held(&mut b), held(&mut b)), (Some(false), None));
+    // silence and a lost connection drop a latched press too
+    send(&mut b, true, 400);
+    send(&mut b, false, 410);
+    b.session.tick(ms(1000));
+    assert_eq!(b.session.acts().last(), Some(&Act::Release));
+    assert_eq!(b.session.acts(), []);
+    send(&mut b, true, 1100);
+    send(&mut b, false, 1110);
+    b.session.disconnected();
+    assert_eq!(b.session.acts().last(), Some(&Act::Release));
+    assert_eq!(b.session.acts(), []);
+}
+

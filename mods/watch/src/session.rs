@@ -134,6 +134,9 @@ struct Running {
     /// A look the watch still has to be told, and the one it has not repeated yet.
     tell: Option<Look>,
     asked: Option<Look>,
+    /// The newest `input` as it came, and whether the buttons handed on hold more than it: a press released within the same tick.
+    newest: Input,
+    latched: bool,
     /// Where the watch looks, as last told.
     look: Look,
     cube: Option<Cube>,
@@ -198,8 +201,19 @@ impl Session {
         self.running.as_ref().map(|r| r.id)
     }
 
+    /// Once a client tick. A button down in any `input` since the last call counts as down for this one; from the next the newest rules.
     pub fn acts(&mut self) -> Vec<Act> {
-        std::mem::take(&mut self.acts)
+        let mut acts = std::mem::take(&mut self.acts);
+        if let Some(r) = self.running.as_mut().filter(|_| !acts.contains(&Act::Release)) {
+            let given = acts.iter().rev().find_map(|a| if let Act::Control { input, .. } = a { Some(buttons(input)) } else { None });
+            match given {
+                Some(given) => r.latched = given != buttons(&r.newest),
+                // no new `input`: the latched press ends all the same
+                None if std::mem::take(&mut r.latched) => acts.push(Act::Control { input: r.newest, look: None }),
+                None => {}
+            }
+        }
+        acts
     }
 
     /// The watch is not there any more, or the route is gone.
@@ -257,6 +271,13 @@ impl Session {
                     r.asked = None;
                 }
                 let look = r.asked.is_none().then_some(input.look);
+                r.newest = input;
+                let mut input = input;
+                if let Some(Act::Control { input: before, .. }) = self.acts.iter().rev().find(|a| matches!(a, Act::Control { .. })) {
+                    input.jump |= before.jump;
+                    input.sneak |= before.sneak;
+                    input.sprint |= before.sprint;
+                }
                 self.acts.push(Act::Control { input, look });
             }
             // without fresh `input` nothing would let go of a hold
@@ -410,6 +431,10 @@ impl Session {
             self.credit -= f64::from(length);
         }
     }
+}
+
+fn buttons(i: &Input) -> [bool; 3] {
+    [i.jump, i.sneak, i.sprint]
 }
 
 /// The same look on the wire, but for its last bit.

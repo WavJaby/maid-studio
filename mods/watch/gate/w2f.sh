@@ -64,6 +64,15 @@ verdict "$(awk -v s="$(echo "$broken" | field seam)" 'BEGIN{exit !(s > 2)}' && e
 cargo run -q --manifest-path "$MOD/host/Cargo.toml" --bin face_over -- "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/forest/drawn.png")" > "$W/over.log" 2>&1 && echo "note OVER $(cat "$W/over.log") $(py over "$(cygpath -m "$W/forest")" "$(cygpath -m "$W/forest/drawn.png")")"
 echo "note FRAME $(said 'RESULT frame-' | sed 's/^\[watch\] RESULT //' | sed 's/\(frame-[a-z]*\) .*frame_ms=\([^ ]*\).*face_frames=\([^ ]*\) face_frame_ms=\([^ ]*\).*/\1 frame_ms=\2 face_frames=\3 face_frame_ms=\4/' | tr '\n' ';')"
 
+# --- a jump tapped within one tick still leaves the ground
+run "tp @s 0.5 200 0.5 0 0"; run "fill -3 199 -3 3 199 3 minecraft:smooth_stone"; run "fill -3 200 -3 3 204 3 minecraft:air"; run "gamemode survival"; sleep 3
+session tap; sleep 1
+read -r _ y0 _ <<<"$(data Pos)"; top=$y0
+m "watch tapjump"
+for i in 1 2 3 4 5 6; do read -r _ y _ <<<"$(data Pos)"; top=$(awk -v a="$top" -v b="$y" 'BEGIN{print (b > a ? b : a)}'); done
+over; run "gamemode creative"
+verdict "$(awk -v a="$y0" -v b="$top" 'BEGIN{exit !(b - a > 0.3)}' && echo 1)" "a tap of jump within one tick leaves the ground: $y0 -> $top"
+
 # --- the order follows the view: game yaw 0 = wire yaw 90 in front
 order_check(){
   stand -240 32 0; session "$1"; local o; o=$(order_of 6); over; echo "$o"
