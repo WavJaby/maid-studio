@@ -17,6 +17,8 @@ build(){
   # the probe is in no build but the gates'; NO_PROBE=1 builds the package as it ships, to see the compiler's word on it (with BUILD_FLAGS=-v)
   [ -n "${NO_PROBE:-}" ] || grep -rl --include='*.rs' 'cfg.*watch_probe' "$W/package/src" | xargs sed -i '/cfg/s/\bwatch_probe\b/all()/g' || fail "probe cfg"
   "$L" native-build "$(cygpath -w "$W/package")" --instance "$I" --trust-native-code ${BUILD_FLAGS:-} > "$W/build.log" 2>&1 || fail "native build, see $W/build.log"
+  # a compile error or a crate missing in Cargo.lock: the launcher builds on without the mod, and says only this
+  ! grep -a 'switched off' "$W/build.log" || fail "mod switched off by the launcher, see $W/build.log"
   keep_built "$I" "$W/build.log" "$W/instance.log"
   CTL=$HORIZON_LAUNCHER_HOME/versions/$BUILT/horizon-ctl.exe
   echo "engine: $BUILT"
