@@ -351,9 +351,11 @@ pub fn dump_box(host: &dyn ClientHost, args: &str) {
     let mut slot = world();
     let Some(w) = current(host, &mut slot, center) else { return say!("box: no world") };
     let mut region = Region { min: [x0, y0, z0], size: [x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1], cells: Vec::new() };
+    let start = Instant::now();
     region.cells = (0..(region.size[0] * region.size[1] * region.size[2]) as usize).map(|i| w.read(host, region.position(i))).collect();
+    let read = ms(start);
     w.learn(host);
-    say!("BOX unknown={}", region.cells.iter().filter(|&&c| c == UNKNOWN).count());
+    say!("BOX unknown={} cells={} read_ms={read:.1}", region.cells.iter().filter(|&&c| c == UNKNOWN).count(), region.cells.len());
     write(path, &w.scene(host, pose, region));
 }
 

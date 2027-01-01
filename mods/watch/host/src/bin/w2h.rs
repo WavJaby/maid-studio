@@ -1,77 +1,16 @@
 //! `w2h walk BOX.scene POSES.tsv` and `w2h river BOX.scene [GLASS.scene]`: the leaf rule of the mod (`faces::Leaves`) over one dump of the world, and the
-//! water-to-see-through candidate beside it (gate/w2h.sh). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
+//! water-to-see-through candidate beside it (gate/w2h.sh). `w2h ring walk|places`, `colour`, `rec`, `river-rec`: W2i (gate/w2i.sh, ring_sweep.rs). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
 //! per set. The finder runs one set at a time, on its own 3 threads; times are this PC's and mean something only while no game runs.
 use std::collections::HashMap;
 use std::time::Instant;
-use watch_host::candidates::{Kinds, flips, leaf_states, missing, part, unknown};
+use watch_host::candidates::{flips, leaf_states, missing, part};
+use watch_host::report::{Tally, World, timed};
+use watch_host::ring_sweep;
 use watch_host::faces::{self, Holed, LEAF_RADII, LIMIT, Leaves, SPARE, Seen, exposed, merge, origin, within};
 use watch_host::scene::{Pose, Scene};
-use watch_host::shapes::Shapes;
 
 /// Every nth set is drawn and compared pixel by pixel.
 const DRAWN: usize = 8;
-
-struct World {
-    scene: Scene,
-    kinds: Kinds,
-}
-
-impl World {
-    fn read(path: &str) -> Self {
-        let scene = Scene::read(&mut std::io::BufReader::new(std::fs::File::open(path).expect("dump"))).expect("scene dump");
-        let mut shapes = Shapes::new(scene.fluids);
-        scene.states.iter().for_each(|s| shapes.add(s, &scene.sprites));
-        let names: Vec<&str> = scene.states.iter().map(|s| s.name.as_str()).collect();
-        let kinds = Kinds::new(shapes, &names);
-        println!("note {path}: cells={} unknown={} states={}", scene.region.cells.len(), unknown(&scene.region), scene.states.len());
-        Self { scene, kinds }
-    }
-}
-
-fn timed<T>(ms: &mut f64, f: impl FnOnce() -> T) -> T {
-    let start = Instant::now();
-    let out = f();
-    *ms += start.elapsed().as_secs_f64() * 1000.0;
-    out
-}
-
-/// median / p95 / worst of the numbers, `low`: the worst is the smallest (p95 then the 5th).
-fn spread(v: &[f64], low: bool) -> String {
-    if v.is_empty() {
-        return "-".into();
-    }
-    let mut v = v.to_vec();
-    v.sort_by(|a, b| if low { b.total_cmp(a) } else { a.total_cmp(b) });
-    let at = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
-    format!("{:.1}/{:.1}/{:.1}", at(0.5), at(0.95), at(1.0))
-}
-
-#[derive(Default)]
-struct Tally {
-    columns: Vec<(&'static str, bool, Vec<f64>)>,
-    counts: Vec<(&'static str, usize)>,
-    sets: usize,
-}
-
-impl Tally {
-    fn put(&mut self, name: &'static str, low: bool, v: f64) {
-        match self.columns.iter_mut().find(|c| c.0 == name) {
-            Some(c) => c.2.push(v),
-            None => self.columns.push((name, low, vec![v])),
-        }
-    }
-    fn add(&mut self, name: &'static str, n: usize) {
-        match self.counts.iter_mut().find(|c| c.0 == name) {
-            Some(c) => c.1 += n,
-            None => self.counts.push((name, n)),
-        }
-    }
-    fn say(&self, set: &str, candidate: &str) {
-        let columns = self.columns.iter().map(|(n, low, v)| format!("{n}={}", spread(v, *low)));
-        let counts = self.counts.iter().map(|(n, c)| format!("{n}={c}"));
-        println!("SUM {set} {candidate} sets={} {}", self.sets, columns.chain(counts).collect::<Vec<_>>().join(" "));
-    }
-}
 
 /// The mod's rule run over the sets in order.
 struct Run {
@@ -326,6 +265,16 @@ fn river(w: &World, set: &str, list: &[(&'static str, Pose)]) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let arg = |i: usize| args[i].as_str();
+    // W2i (ring_sweep.rs)
+    match (arg(0), args.get(1).map(String::as_str)) {
+        ("ring", Some("walk")) => return ring_sweep::walk(arg(2), arg(3)),
+        ("ring", Some("places")) => return ring_sweep::places(arg(2), arg(3)),
+        ("colour", _) => return ring_sweep::colour(arg(1)),
+        ("rec", _) => return ring_sweep::rec(arg(1), arg(2), arg(3)),
+        ("river-rec", _) => return ring_sweep::river(arg(1), arg(2)),
+        _ => {}
+    }
     let w = World::read(&args[1]);
     match args[0].as_str() {
         "walk" => walk(&w, &poses(&args[2])),

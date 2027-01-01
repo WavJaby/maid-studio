@@ -96,3 +96,20 @@ fn water_and_stained_glass_show_what_is_behind_them() {
     assert!(kinds.blended(&records) > 0 && kinds.blended(&records) < records.len());
     assert!(through.iter().any(|s| region.cells[s.cell as usize] == WATER && s.face.side == 1));
 }
+
+#[test]
+fn a_ring_cell_wholly_beyond_the_step_is_also_one_by_its_centre_and_by_any_part() {
+    use watch_host::ring::Rule;
+    let eye = [0.5, 1.62, 0.5];
+    let mut by = [0; 3];
+    for x in -14..14 {
+        for z in -14..14 {
+            let c = [x, 0, z];
+            let held = [Rule::Beyond, Rule::Centre, Rule::Any].map(|r| r.holds(c, eye, 24.0));
+            assert!(!held[0] || held[1], "{c:?}");
+            assert!(!held[1] || held[2], "{c:?}");
+            held.iter().zip(&mut by).for_each(|(h, n)| *n += usize::from(*h));
+        }
+    }
+    assert!(by[0] < by[1] && by[1] < by[2], "{by:?}");
+}
