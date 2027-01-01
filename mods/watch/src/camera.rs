@@ -51,6 +51,8 @@ struct Capture {
     number: u32,
     session: u32,
     eye: [f64; 3],
+    /// The first face was drawn once for nothing: the engine's first frame of a view that was away lacks terrain near the eye.
+    warmed: bool,
     /// Faces whose view was drawn, and the one asked of this frame.
     begun: usize,
     asked: bool,
@@ -101,14 +103,14 @@ pub fn cube_next(session: u32) {
     let Some((eye, ..)) = c.pose else { return };
     if c.cube.as_ref().is_none_or(|cube| cube.session != session) {
         c.cubes += 1;
-        c.cube = Some(Capture { number: c.cubes, session, eye, begun: 0, asked: false, read: 0, jpeg: Default::default() });
+        c.cube = Some(Capture { number: c.cubes, session, eye, warmed: false, begun: 0, asked: false, read: 0, jpeg: Default::default() });
     }
 }
 
 pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
     let mut c = camera();
     if let Some(cube) = c.cube.as_mut().filter(|cube| cube.begun < CUBE) {
-        cube.asked = true;
+        cube.asked = std::mem::replace(&mut cube.warmed, true);
         let (eye, [yaw, pitch]) = (cube.eye, FACES[cube.begun]);
         #[cfg(watch_probe)]
         {

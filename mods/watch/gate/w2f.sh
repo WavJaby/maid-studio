@@ -17,10 +17,10 @@ standin(){ STANDINS=$((STANDINS + 1)); m "standin $(cygpath -m "$W/$1.rec")"; aw
 next(){ local n; n=$(said "$1" | wc -l); m "$2"; await "$1" $((n + 1)) "${3:-30}"; }
 w(){ m "watch $*"; }
 faces_seen(){ said "STANDIN face=" | wc -l; }
-# $1: the number of whole cubes of this session, waited for
-cube_whole(){ await "STANDIN face=.* rounds=$1 " 1 "${2:-60}" >/dev/null; }
-# a session recorded to $1.rec until its first cube is whole
-session(){ standin "$1"; next "STANDIN first set" "remote on" 60 >/dev/null; cube_whole 1; }
+# whole cubes of number $1 seen so far, over all sessions of this run
+rounds_said(){ said "STANDIN face=.* rounds=$1 " | wc -l; }
+# a session recorded to $1.rec until its first cube is whole; SEEN2: second cubes of earlier sessions
+session(){ local n; n=$(rounds_said 1); SEEN2=$(rounds_said 2); standin "$1"; next "STANDIN first set" "remote on" 60 >/dev/null; await "STANDIN face=.* rounds=1 " $((n + 1)) 60 >/dev/null; }
 over(){ next "STANDIN closed" "remote off" >/dev/null; }
 # the faces of the last $1 taken, in the order taken
 order_of(){ said "STANDIN face=" | tail -"$1" | sed 's/.* face=\([0-9]\).*/\1/' | tr '\n' ' '; }
@@ -32,13 +32,13 @@ report(){
   verdict "$(awk -v s="$(echo "$line" | field seam)" 'BEGIN{exit !(s > 0 && s < 2)}' && [ "${line%% *}" = OK ] && echo 1)" "$1: six faces join without a seam (seam $(echo "$line" | field seam))"
 }
 
-# --- 60 s of walking on a floor, back and forth; first, since the watch side waits for this recording
-run "tp @s 0 200 0 0 0"; settle 6
-run "fill -8 199 -8 8 199 60 minecraft:smooth_stone"; run "fill -8 200 -8 8 204 60 minecraft:air"; run "tp @s 0.5 200 0.5 0 0"; settle 4
+# --- 60 s of walking at the forest edge (w2a's forest place), three headings in turn, jumping; first, since the watch side waits for this recording
+stand -240 32 0
 session walk
 next "STANDIN x" "watch report x" >/dev/null
-for i in 1 2 3 4 5; do w look 0,0; w walk 1,0; sleep 6; w look 180,0; sleep 6; done
-w walk 0,0; line=$(next "STANDIN walking" "watch report walking"); echo "note ${line#\[watch\] STANDIN }"
+w keys jump
+for i in 1 2 3 4; do for yaw in 0 120 240; do w look $yaw,0; w walk 1,0; sleep 5; done; done
+w walk 0,0; w keys; line=$(next "STANDIN walking" "watch report walking"); echo "note ${line#\[watch\] STANDIN }"
 over
 report walk
 line=$(py walk "$(cygpath -m "$W/walk.rec")"); echo "note walk.rec $line"
@@ -56,7 +56,7 @@ session forest
 echo "note FOREST $(said 'CUBE face' | tail -6 | sed 's/.*CUBE //' | tr '\n' ';')"
 measure frame-cube 20
 # the next round is due by age: a window of 20 s holds one
-cube_whole 2 40
+await "STANDIN face=.* rounds=2 " $((SEEN2 + 1)) 40 >/dev/null
 over
 report forest
 broken=$(py cube "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/forest")" broken)
