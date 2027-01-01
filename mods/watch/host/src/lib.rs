@@ -24,6 +24,10 @@ pub mod wire;
 
 pub mod candidates;
 pub mod draw;
+/// W2i: a coarse ring behind the full blocks.
+pub mod report;
+pub mod ring;
+pub mod ring_sweep;
 
 impl faces::Paint for scene::Scene {
     fn light(&self, cell: u32) -> u8 {

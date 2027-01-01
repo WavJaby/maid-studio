@@ -22,6 +22,9 @@ pub struct Kinds {
     dry: HashMap<u16, u16>,
     glass: HashMap<u16, u16>,
     water: u32,
+    /// W2i: a state's full cube in the ring (leaves solid), and water's; absent = air there.
+    pub cube: HashMap<u16, u16>,
+    pub cube_water: u16,
     /// Templates a record of which would carry the blend mark.
     pub blend: HashSet<u32>,
 }
@@ -57,7 +60,18 @@ impl Kinds {
                 add(&mut glass, m);
             }
         }
-        Self { shapes, solid, dry, glass, water, blend }
+        let mut cube = HashMap::new();
+        for state in 0..names.len() as u16 {
+            let full = solid.get(&state).copied().unwrap_or(state);
+            let m = &shapes.models[full as usize];
+            if m.covers == [true; 6] && m.solid == CELL && m.fluid.is_none() && !m.plant {
+                cube.insert(state, full);
+            }
+        }
+        let faces = (0..6).map(|side| shapes.fluid_face(Fluid::Water, side, CELL)).collect();
+        shapes.models.push(crate::shapes::Model { faces, covers: [true; 6], solid: CELL, merges: true, ..Default::default() });
+        let cube_water = shapes.models.len() as u16 - 1;
+        Self { shapes, solid, dry, glass, water, cube, cube_water, blend }
     }
 
     pub fn is_leaf(&self, state: u16) -> bool {
@@ -193,7 +207,11 @@ pub fn cut(region: &Region, seen: Vec<Seen>, solid: impl FnOnce() -> Vec<Seen>, 
 
 /// A part of a dump as a region of its own around `eye`, with its light and colours.
 pub fn part(scene: &Scene, eye: [f64; 3]) -> Scene {
-    let mut region = Region::around(eye.map(|v| v.floor() as i32), faces::REACH);
+    part_of(scene, eye, faces::REACH)
+}
+
+pub fn part_of(scene: &Scene, eye: [f64; 3], reach: i32) -> Scene {
+    let mut region = Region::around(eye.map(|v| v.floor() as i32), reach);
     let (mut light, mut tints) = (vec![0; region.cells.len()], HashMap::new());
     let mut by_cell: HashMap<u32, Vec<(i32, u32)>> = HashMap::new();
     for (&(cell, index), &rgb) in &scene.tints {

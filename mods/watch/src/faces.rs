@@ -17,6 +17,16 @@ pub const REACH: i32 = RADIUS as i32 + 2;
 /// Records in a set at most.
 pub const LIMIT: usize = 1500;
 
+/// The blocks a search covers, by their centres from the eye, and how far the eye may step, whole blocks.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    pub from: f32,
+    pub to: f32,
+    pub step: i32,
+}
+/// Every set the mod sends; others are W2i's ring, measured on the host.
+const TODAY: Reach = Reach { from: 0.0, to: RADIUS, step: STEP as i32 };
+
 /// When a set is cut: leaves turn solid above `solid` records, the rest follows above `all`.
 #[derive(Clone, Copy, Debug)]
 pub struct Limit {
@@ -123,10 +133,11 @@ struct Space<'a> {
     inside: Option<Fluid>,
     /// Eye in blocks from the region's corner.
     eye: V3,
+    reach: Reach,
 }
 
 impl<'a> Space<'a> {
-    fn new(region: &'a Region, shapes: &'a Shapes, eye: [f64; 3], solid_leaves: bool) -> Self {
+    fn new(region: &'a Region, shapes: &'a Shapes, eye: [f64; 3], solid_leaves: bool, reach: Reach) -> Self {
         let block = eye.map(|v| v.floor() as i32);
         let above = |p: [i32; 3]| [p[0], p[1] + 1, p[2]];
         let mut space = Self {
@@ -136,6 +147,7 @@ impl<'a> Space<'a> {
             solid_leaves,
             inside: None,
             eye: std::array::from_fn(|i| (eye[i] - f64::from(region.min[i])) as f32),
+            reach,
         };
         space.inside = space.surface(block, above(block)).filter(|&(_, top)| (eye[1] - eye[1].floor()) * f64::from(CELL) < f64::from(top)).map(|(f, _)| f);
         // by state first: most cells hold a few states and no fluid
@@ -241,7 +253,7 @@ impl<'a> Space<'a> {
 
     /// The eyes tried: the player's own first, then those of a 5 x 5 x 5 lattice that a step can reach, so none behind a wall.
     fn eyes(&self) -> Vec<V3> {
-        let reach = STEP as i32;
+        let reach = self.reach.step;
         let edge = 2 * reach + 1;
         let at = |o: [i32; 3]| ((o[0] + reach) * edge * edge + (o[1] + reach) * edge + o[2] + reach) as usize;
         let point = |o: [i32; 3]| -> V3 { std::array::from_fn(|i| self.eye[i] + o[i] as f32) };
@@ -295,13 +307,23 @@ fn samples(cell: V3, face: &Face) -> [V3; POINTS] {
 
 /// Eyes a step can reach, a block apart, for checking a set from where it must still be whole.
 pub fn reachable(region: &Region, shapes: &Shapes, pose: &Pose) -> Vec<[f64; 3]> {
-    let eyes = Space::new(region, shapes, pose.eye, false).eyes();
+    let eyes = Space::new(region, shapes, pose.eye, false, TODAY).eyes();
     eyes.into_iter().map(|e| std::array::from_fn(|i| f64::from(e[i]) + f64::from(region.min[i]))).collect()
 }
 
 /// Every face within `RADIUS` that no neighbour hides, seen or not.
 pub fn exposed(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool) -> Vec<Seen> {
-    let space = Space::new(region, shapes, pose.eye, solid_leaves);
+    every(Space::new(region, shapes, pose.eye, solid_leaves, TODAY))
+}
+
+/// `exposed` over another reach.
+#[cfg(watch_probe)]
+pub fn exposed_within(region: &Region, shapes: &Shapes, pose: &Pose, reach: Reach) -> Vec<Seen> {
+    every(Space::new(region, shapes, pose.eye, false, reach))
+}
+
+fn every(space: Space) -> Vec<Seen> {
+    let region = space.region;
     let mut out = Vec::new();
     for i in 0..region.cells.len() {
         collect(&space, region.position(i), &mut out);
@@ -315,7 +337,7 @@ fn collect(space: &Space, p: [i32; 3], out: &mut Vec<Seen>) {
     let corner: V3 = std::array::from_fn(|i| (p[i] - region.min[i]) as f32);
     let d = sub(corner.map(|v| v + 0.5), space.eye);
     let distance = dot(d, d).sqrt();
-    if distance > RADIUS {
+    if distance > space.reach.to || distance < space.reach.from {
         return;
     }
     space.open_faces(p, |face, plant| {
@@ -327,7 +349,17 @@ fn collect(space: &Space, p: [i32; 3], out: &mut Vec<Seen>) {
 
 /// The faces of `candidates` seen from any eye within `STEP` blocks in any view turned by up to `TURN` degrees.
 pub fn visible(region: &Region, shapes: &Shapes, pose: &Pose, solid_leaves: bool) -> Vec<Seen> {
-    let space = Space::new(region, shapes, pose.eye, solid_leaves);
+    search(Space::new(region, shapes, pose.eye, solid_leaves, TODAY), pose)
+}
+
+/// `visible` over another reach.
+#[cfg(watch_probe)]
+pub fn visible_within(region: &Region, shapes: &Shapes, pose: &Pose, reach: Reach) -> Vec<Seen> {
+    search(Space::new(region, shapes, pose.eye, false, reach), pose)
+}
+
+fn search(space: Space, pose: &Pose) -> Vec<Seen> {
+    let region = space.region;
     let candidates = connected(&space);
     let eyes = space.eyes();
     let turns = [0.0, -TURN, TURN];

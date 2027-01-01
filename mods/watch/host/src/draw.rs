@@ -38,6 +38,8 @@ pub struct Picture {
     pub rgb: Vec<u8>,
     /// Along the look, 1/16 block; infinite where nothing was drawn.
     pub depth: Vec<f32>,
+    /// The record drawn and the texel of its texture, u + 16 v.
+    pub hit: Vec<(u32, u8)>,
 }
 
 /// `origin`: the block the records count from. `textures`: 256 palette indices each. `levels`: 8 palettes of RGB565.
@@ -52,8 +54,8 @@ pub fn draw_view(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256];
     let [f, r, u] = basis(pose.yaw, pose.pitch).map(swap);
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let (half, tan) = (side as f32 / 2.0, half_view.to_radians().tan());
-    let mut out = Picture { rgb: [120, 170, 255].repeat(side * side), depth: vec![f32::INFINITY; side * side] };
-    for q in records {
+    let mut out = Picture { rgb: [120, 170, 255].repeat(side * side), depth: vec![f32::INFINITY; side * side], hit: vec![(u32::MAX, 0); side * side] };
+    for (number, q) in records.iter().enumerate() {
         // u and v axes, and for a diagonal how y goes with x
         let (axis, a, b, slope) = match q.direction {
             0 | 1 => (0, 1, 2, 0.0),
@@ -112,6 +114,7 @@ pub fn draw_view(records: &[Flat], textures: &[[u8; 256]], levels: &[[u16; 256];
                 }
                 let c = levels[q.light][usize::from(index)];
                 out.depth[i] = t;
+                out.hit[i] = (number as u32, texel as u8);
                 out.rgb[i * 3..i * 3 + 3].copy_from_slice(&[(c >> 11 << 3) as u8, (c >> 5 << 2) as u8, (c << 3) as u8]);
             }
         }
