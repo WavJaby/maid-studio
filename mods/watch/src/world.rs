@@ -282,8 +282,7 @@ impl World {
     }
 
     #[cfg(watch_probe)]
-    fn scene(&self, host: &dyn ClientHost, pose: Pose) -> Scene {
-        let region = (*self.region).clone();
+    fn scene(&self, host: &dyn ClientHost, pose: Pose, region: Region) -> Scene {
         let mut tints = HashMap::new();
         for (cell, &state) in region.cells.iter().enumerate() {
             let Some(model) = self.shapes.models.get(state as usize) else { continue };
@@ -331,9 +330,31 @@ pub fn dump(host: &dyn ClientHost, path: &str) {
     let mut slot = world();
     let Some(w) = current(host, &mut slot, center) else { return say!("dump: no world") };
     w.follow(host, center);
-    let scene = w.scene(host, pose);
+    let scene = w.scene(host, pose, (*w.region).clone());
+    write(path, &scene);
+}
+
+#[cfg(watch_probe)]
+fn write(path: &str, scene: &Scene) {
     let written = std::fs::File::create(path).and_then(|f| scene.write(&mut std::io::BufWriter::new(f)));
     say!("DUMP {path} {written:?} states={} sprites={} tints={}", scene.states.len(), scene.sprites.len(), scene.tints.len());
+}
+
+/// `PATH X0 Y0 Z0 X1 Y1 Z1`: the blocks of a box (both corners in) as a scene, so that places and walks are swept offline from one dump.
+#[cfg(watch_probe)]
+pub fn dump_box(host: &dyn ClientHost, args: &str) {
+    let mut words = args.split(' ');
+    let path = words.next().unwrap_or_default();
+    let at: Vec<i32> = words.filter_map(|w| w.parse().ok()).collect();
+    let (Some(pose), &[x0, y0, z0, x1, y1, z1]) = (pose(host), at.as_slice()) else { return say!("box: PATH X0 Y0 Z0 X1 Y1 Z1") };
+    let center = pose.eye.map(|v| v.floor() as i32);
+    let mut slot = world();
+    let Some(w) = current(host, &mut slot, center) else { return say!("box: no world") };
+    let mut region = Region { min: [x0, y0, z0], size: [x1 - x0 + 1, y1 - y0 + 1, z1 - z0 + 1], cells: Vec::new() };
+    region.cells = (0..(region.size[0] * region.size[1] * region.size[2]) as usize).map(|i| w.read(host, region.position(i))).collect();
+    w.learn(host);
+    say!("BOX unknown={}", region.cells.iter().filter(|&&c| c == UNKNOWN).count());
+    write(path, &w.scene(host, pose, region));
 }
 
 #[cfg(watch_probe)]

@@ -22,6 +22,7 @@ pub mod textures;
 #[path = "../../src/wire.rs"]
 pub mod wire;
 
+pub mod candidates;
 pub mod draw;
 
 impl faces::Paint for scene::Scene {
