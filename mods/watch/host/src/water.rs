@@ -6,9 +6,9 @@ use crate::draw::{Flat, Picture, draw_near};
 use crate::faces::{self, Holed, LIMIT, Leaves, Material, Reach, Record, basis, exposed, exposed_within, merge, origin, within};
 use crate::report::World;
 use crate::ring_sweep::{eye_of, records_of, write_rec};
-use crate::scene::{Pose, Sprite};
+use crate::scene::{Pose, Scene, Sprite};
 use crate::textures::{HOLE, Rgb, Slots, compose};
-use crate::wire;
+use crate::{set, wire};
 
 const TO_WATCH: u8 = 0;
 const FROM_WATCH: u8 = 1;
@@ -537,4 +537,127 @@ pub fn near(input: &str, scene: &str, csv: &str, cuts: &str) {
         println!("SUM near N={} open={:.1}% of screen; of open pixels: right={:.2}% lost={:.2}% gained={:.2}% double_removed={:.2}% gap={:.2}% ; laid_bare_and_wrong sky={:.2}% dark={:.2}% other={:.2}%", cuts[n], screen(t.open), of(t.right), of(t.lost), of(t.gained), of(t.double), of(t.gap), of(t.sky), of(t.dark), of(t.other));
         println!("SUM near N={} price: before_first_set={:.1}% of screen, lost_in_full_sets={:.1}% of lost, dug_hole_uncovered={:.1}% of {} px", cuts[n], screen(t.joined), 100.0 * t.lost_full as f64 / t.lost.max(1) as f64, 100.0 * t.dug_open as f64 / t.dug.max(1) as f64, t.dug);
     }
+}
+
+const WEIGHTS: [f64; 5] = [0.5, 0.625, 0.6875, 0.75, 0.875];
+
+/// `DIR SCENE CSV`: the game's pictures of `DIR` (pic-NAME.rgb with its .pose dump) against the watch's own colours: at every pixel with a marked face in
+/// front of another, the error of each blend weight, by the marked face's block.
+pub fn fit(dir: &str, scene: &str, csv: &str) {
+    let w = World::read(scene);
+    let kinds = &w.kinds;
+    let mut name_of: HashMap<u32, String> = HashMap::new();
+    for (state, s) in w.scene.states.iter().enumerate() {
+        for f in &kinds.shapes.models[state].faces {
+            name_of.entry(f.template).or_insert_with(|| s.name.split('[').next().unwrap_or_default().replace("minecraft:", "").replace("_pane", ""));
+        }
+    }
+    let mut tints: Vec<u32> = w.scene.tints.values().copied().collect();
+    tints.sort_unstable();
+    tints.dedup();
+    let every = tints.len().div_ceil(8).max(1);
+    let palette = set::palette(&kinds.shapes, &w.scene.sprites, &tints.into_iter().step_by(every).collect::<Vec<_>>());
+    let levels = palette.levels();
+    /// Pixels, summed error of each weight, and summed game, front and behind colours.
+    #[derive(Default)]
+    struct Sum {
+        pixels: u64,
+        error: [f64; 5],
+        colours: [[f64; 3]; 3],
+        alpha: f64,
+    }
+    let mut sums: HashMap<(String, &str), Sum> = HashMap::new();
+    let mut files: Vec<_> = std::fs::read_dir(dir).expect("pictures").filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.starts_with("pic-") && n.ends_with(".rgb")).collect();
+    files.sort();
+    for file in files {
+        let name = file.trim_end_matches(".rgb");
+        let game = std::fs::read(format!("{dir}/{file}")).expect("picture");
+        // a dump answers for its own pictures
+        let kind = if scene.contains("gallery") { "gallery-glazed" } else { "river" };
+        if !name.contains(kind) {
+            continue;
+        }
+        let pose = Scene::read(&mut std::io::BufReader::new(std::fs::File::open(format!("{dir}/{name}.pose")).expect("pose"))).expect("pose dump").pose;
+        let place = part(&w.scene, pose.eye);
+        let zero = origin(&pose);
+        let search = |holed: &Holed| kinds.seen_through(&place.region, &pose, holed);
+        let mut leaves = Leaves::default();
+        let found = search(&leaves.holed(leaves.first()));
+        let (records, _) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
+        let (marked, plain): (Vec<Record>, Vec<Record>) = records.iter().partition(|r| kinds.blend.contains(&r.material.template));
+        let draw = |records: &[Record]| {
+            let mut ids: HashMap<Material, usize> = HashMap::new();
+            let mut textures = Vec::new();
+            let flats: Vec<Flat> = records
+                .iter()
+                .map(|r| {
+                    let id = *ids.entry(r.material).or_insert_with(|| {
+                        let t = compose(&kinds.shapes.templates[r.material.template as usize], &w.scene.sprites, r.material.tint);
+                        textures.push(t.map(|c| c.map_or(HOLE, |c| palette.index(c))));
+                        textures.len() - 1
+                    });
+                    Flat::read(&r.bytes(0)).with_texture(id)
+                })
+                .collect();
+            draw_near(&flats, &textures, &levels, zero, &pose, (SIDE, HALF), 0.0)
+        };
+        let (front, back) = (draw(&marked), draw(&plain));
+        for i in 0..SIDE * SIDE {
+            if !(front.depth[i].is_finite() && front.depth[i] < back.depth[i] && back.depth[i].is_finite()) {
+                continue;
+            }
+            let template = marked[front.hit[i].0 as usize].material.template;
+            let block = name_of.get(&template).cloned().unwrap_or_else(|| "water".into());
+            let s = sums.entry((block, kind)).or_default();
+            let rgb = |v: &[u8]| -> [f64; 3] { std::array::from_fn(|k| f64::from(v[3 * i + k])) };
+            let (g, f, b) = (rgb(&game), rgb(&front.rgb), rgb(&back.rgb));
+            s.pixels += 1;
+            for (e, weight) in s.error.iter_mut().zip(WEIGHTS) {
+                *e += (0..3).map(|k| (weight * f[k] + (1.0 - weight) * b[k] - g[k]).abs()).sum::<f64>() / 3.0;
+            }
+            for (sum, v) in s.colours.iter_mut().zip([g, f, b]) {
+                (0..3).for_each(|k| sum[k] += v[k]);
+            }
+            let layers = &kinds.shapes.templates[template as usize].layers;
+            s.alpha += layers.first().and_then(|l| w.scene.sprites.get(l.sprite as usize)).map_or(0.0, |sprite| {
+                sprite.rgba.chunks_exact(4).map(|p| f64::from(p[3])).sum::<f64>() / (sprite.rgba.len().max(4) / 4) as f64 / 255.0
+            });
+        }
+    }
+    let mut rows = vec!["block,pictures,pixels,texture_alpha,err_1/2,err_5/8,err_11/16,err_3/4,err_7/8,game_r,game_g,game_b,front_r,front_g,front_b,behind_r,behind_g,behind_b".to_owned()];
+    let mut keys: Vec<_> = sums.keys().cloned().collect();
+    keys.sort();
+    for key in keys {
+        let s = &sums[&key];
+        let n = s.pixels as f64;
+        let errors: Vec<String> = s.error.iter().map(|e| format!("{:.1}", e / n)).collect();
+        let colours: Vec<String> = s.colours.iter().flatten().map(|c| format!("{:.0}", c / n)).collect();
+        rows.push(format!("{},{},{},{:.3},{},{}", key.0, key.1, s.pixels, s.alpha / n, errors.join(","), colours.join(",")));
+    }
+    std::fs::write(csv, rows.join("\n") + "\n").expect("csv");
+    println!("{}", rows.join("\n"));
+}
+
+/// `REC DIR OUT`: the recording with every sky face whose number has a file `DIR/<id>.jpg` replaced by it.
+pub fn recut(input: &str, dir: &str, out: &str) {
+    let mut made = Vec::new();
+    let mut replaced = 0;
+    for (ms, kind, body) in records_of(input) {
+        let far = (kind == TO_WATCH && body[32] == wire::FAR).then(|| far_of(&body));
+        let jpeg = far.as_ref().and_then(|f| std::fs::read(format!("{dir}/{}.jpg", f.id)).ok());
+        let (Some(far), Some(jpeg)) = (far, jpeg) else {
+            made.push((ms, kind, body));
+            continue;
+        };
+        // the whole face where its first piece was
+        if far.offset == 0 {
+            let head = wire::Far { id: far.id, face: far.face as u8, round: body[38], mask: body[39], eye: far.eye, total: jpeg.len() as u32 };
+            for (i, bytes) in jpeg.chunks(8 * 1024).enumerate() {
+                made.push((ms, TO_WATCH, wire::far(&head, (i * 8 * 1024) as u32, bytes)));
+            }
+            replaced += 1;
+        }
+    }
+    write_rec(out, &made);
+    println!("REC {out} faces_replaced={replaced}");
 }
