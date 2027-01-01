@@ -84,9 +84,19 @@ pub struct Seen {
     pub cell: u32,
     /// The cell whose light falls on it.
     pub lit: u32,
+    /// Second cell whose light is maxed with `lit` (fluid faces: cell and cell +/- UP).
+    pub lit_also: u32,
     pub face: Face,
     pub plant: bool,
     pub distance: f32,
+}
+
+impl Seen {
+    /// Light (sky << 4 | block) falling on this face, matching the game's max over both cells for fluids.
+    pub fn light(&self, paint: &impl Paint) -> u8 {
+        let (a, b) = (paint.light(self.lit), paint.light(self.lit_also));
+        (a >> 4).max(b >> 4) << 4 | (a & 15).max(b & 15)
+    }
 }
 
 /// A texture of its own: a template in a colour.
@@ -293,7 +303,7 @@ impl<'a> Space<'a> {
     }
 
     /// Calls `f` for every face of the block at `p` that its neighbours leave open.
-    fn open_faces(&self, p: [i32; 3], mut f: impl FnMut(Face, bool)) {
+    fn open_faces(&self, p: [i32; 3], mut f: impl FnMut(Face, bool, bool)) {
         let state = self.region.get(p);
         let Some(model) = self.shapes.models.get(state as usize) else { return };
         let next = |side: u8| {
@@ -313,7 +323,7 @@ impl<'a> Space<'a> {
             if self.shut(p) {
                 (face.template, face.holes) = (face.filled, false);
             }
-            f(face, model.plant);
+            f(face, model.plant, false);
         }
         let above = [p[0], p[1] + 1, p[2]];
         let Some((fluid, top)) = self.surface(p, above).filter(|(f, _)| Some(*f) != self.inside) else { return };
@@ -328,7 +338,7 @@ impl<'a> Space<'a> {
                 None if face.flush && hidden(side) => continue,
                 None => {}
             }
-            f(face, false);
+            f(face, false, true);
         }
     }
 
@@ -457,10 +467,18 @@ fn collect(space: &Space, p: [i32; 3], out: &mut Vec<Seen>) {
     if distance > space.reach.to || distance < space.reach.from {
         return;
     }
-    space.open_faces(p, |face, plant| {
+    space.open_faces(p, |face, plant, fluid| {
         let n = normal(face.side);
-        let lit = if face.flush { region.index(std::array::from_fn(|i| p[i] + n[i])).unwrap_or(cell) } else { cell };
-        out.push(Seen { cell: cell as u32, lit: lit as u32, face, plant, distance });
+        let (lit, lit_also) = if fluid {
+            let dy = if face.side == 0 { -1 } else { 1 };
+            (region.index([p[0], p[1] + dy, p[2]]).unwrap_or(cell), cell)
+        } else if face.flush {
+            let to = region.index(std::array::from_fn(|i| p[i] + n[i])).unwrap_or(cell);
+            (to, to)
+        } else {
+            (cell, cell)
+        };
+        out.push(Seen { cell: cell as u32, lit: lit as u32, lit_also: lit_also as u32, face, plant, distance });
     });
 }
 
@@ -599,7 +617,7 @@ fn lay(region: &Region, s: &Seen, origin: [i32; 3], curve: &[f32], paint: &impl 
     let from: [i32; 3] = std::array::from_fn(|i| (p[i] - origin[i]) * CELL);
     let face = &s.face;
     let [a, b] = plane_axes(face.side);
-    let light = curve[paint.light(s.lit) as usize].max(brightness(0, face.glow, 0));
+    let light = curve[s.light(paint) as usize].max(brightness(0, face.glow, 0));
     let material = Material { template: face.template, tint: face.tint.map(|t| coarse(paint.tint(s.cell, t))) };
     let rect = [from[a] + face.rect[0], from[b] + face.rect[1], from[a] + face.rect[2], from[b] + face.rect[3]];
     ((face.side, from[axis(face.side)] + face.depth, material, level(face, light), face.holes), rect)

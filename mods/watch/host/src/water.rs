@@ -552,11 +552,8 @@ pub fn fit(dir: &str, scene: &str, csv: &str) {
             name_of.entry(f.template).or_insert_with(|| s.name.split('[').next().unwrap_or_default().replace("minecraft:", "").replace("_pane", ""));
         }
     }
-    let mut tints: Vec<u32> = w.scene.tints.values().copied().collect();
-    tints.sort_unstable();
-    tints.dedup();
-    let every = tints.len().div_ceil(8).max(1);
-    let palette = set::palette(&kinds.shapes, &w.scene.sprites, &tints.into_iter().step_by(every).collect::<Vec<_>>());
+    let tints: Vec<u32> = w.scene.tints.values().copied().collect();
+    let palette = set::palette(&kinds.shapes, &w.scene.sprites, &tints);
     let levels = palette.levels();
     /// Pixels, summed error of each weight, and summed game, front and behind colours.
     #[derive(Default)]

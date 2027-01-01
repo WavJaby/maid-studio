@@ -282,6 +282,8 @@ fn main() {
         // W2d (colour.rs)
         ("w2d-river", _) => return colour::river_step1(arg(1), arg(2)),
         ("w2d-w2i", _) => return colour::w2i_step1(arg(1)),
+        ("w2d-diag", _) => return colour::diag(arg(1), arg(2), arg(3), arg(4)),
+        ("w2d-compare", _) => return colour::compare(arg(1), arg(2), arg(3), arg(4)),
         _ => {}
     }
     let w = World::read(&args[1]);

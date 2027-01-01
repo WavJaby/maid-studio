@@ -413,14 +413,6 @@ impl Count {
 }
 
 /// A few of a border's many shades stand for all.
-fn some(tints: impl Iterator<Item = u32>) -> Vec<u32> {
-    let mut all: Vec<u32> = tints.collect();
-    all.sort_unstable();
-    all.dedup();
-    let every = all.len().div_ceil(8).max(1);
-    all.into_iter().step_by(every).collect()
-}
-
 fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
     let mut slots = Slots::default();
     // the place's, whoever watches
@@ -439,7 +431,7 @@ fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
                 if session != last {
                     (slots, last) = (Slots::default(), session);
                 }
-                let palette = palette.get_or_insert_with(|| Arc::new(set::palette(&view.shapes, &view.sprites, &some(paints.tints.values().copied()))));
+                let palette = palette.get_or_insert_with(|| Arc::new(set::palette(&view.shapes, &view.sprites, &paints.tints.values().copied().collect::<Vec<_>>())));
                 let set = set::finish(&view, found, &paints, palette, &mut slots, limit, &mut leaves);
                 Answer::Done(set, session, Arc::clone(palette))
             }
