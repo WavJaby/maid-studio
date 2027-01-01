@@ -7,6 +7,8 @@ ITEM=w2f
 . "$ROOT/mods/watch/gate/lib.sh"
 field(){ sed -n "s/.* $1=\([^ ]*\).*/\1/p"; }
 cargo build -q --manifest-path "$MOD/host/Cargo.toml" --bin face_over > "$W/over-build.log" 2>&1 || fail "face_over build, see $W/over-build.log"
+# the game's own option, as the watch's trial installation has it: a walk among trees goes up a step by itself
+GAME_OPTIONS=autoJump:true
 begin "${1:-}"
 rm -f "$W"/*.rec "$W"/*.jpg
 ACCESS="$GAME/config/horizon_watch"
@@ -32,13 +34,13 @@ report(){
   verdict "$(awk -v s="$(echo "$line" | field seam)" 'BEGIN{exit !(s > 0 && s < 2)}' && [ "${line%% *}" = OK ] && echo 1)" "$1: six faces join without a seam (seam $(echo "$line" | field seam))"
 }
 
-# --- 60 s of walking at the forest edge (w2a's forest place), three headings in turn, jumping; first, since the watch side waits for this recording
+# --- 60 s of walking at the forest edge (w2a's forest place), three headings in turn, on foot; first, since the watch side waits for this recording
 stand -240 32 0
 session walk
 next "STANDIN x" "watch report x" >/dev/null
-w keys jump
+run "gamemode survival"
 for i in 1 2 3 4; do for yaw in 0 120 240; do w look $yaw,0; w walk 1,0; sleep 5; done; done
-w walk 0,0; w keys; line=$(next "STANDIN walking" "watch report walking"); echo "note ${line#\[watch\] STANDIN }"
+w walk 0,0; run "gamemode creative"; line=$(next "STANDIN walking" "watch report walking"); echo "note ${line#\[watch\] STANDIN }"
 over
 report walk
 line=$(py walk "$(cygpath -m "$W/walk.rec")"); echo "note walk.rec $line"
