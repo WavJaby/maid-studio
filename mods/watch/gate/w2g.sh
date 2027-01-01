@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # W2f and W2g gate (plan/mods/watch): the far cube in the hidden game against the mod's own stand-in; no socket, nothing leaves the PC.
+# The walk runs under both rules of the cube (rounds; single faces by need, setting cube_single_faces) at 5 and 10 faces a second: `note TABLE` puts them side by side.
 # Prints `GATE W2g PASS|FAIL <point> <numbers>`. Start through .agents/skills/leased-gate/leased.sh. Env: lib.sh. `build`: compile only.
 # Recordings and pictures (game textures inside: .tmp only): <work> = <checkout>/.tmp/watch-probe/w2g/.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
@@ -47,35 +48,45 @@ leg(){
   w walk 0,0
 }
 
-# --- 60 s of walking at the forest edge, three headings, turns while walking, a stop; first, since the watch side waits for this recording
-stand -240 32 0
-session walk
-next "STANDIN x" "watch report x" >/dev/null
-# jumping (survival: the key never starts a flight)
-run "gamemode survival"; w keys jump
-leg 0 9 50 5 0 5
-leg 120 9 -50 5 0 5
-leg 240 9 50 5 0 5
-w keys
-run "gamemode creative"; line=$(next "STANDIN walking" "watch report walking"); echo "note ${line#\[watch\] STANDIN }"
-sleep 5; screen stopped; stopped=$SCREEN; stopped_one=$SCREEN_ONE
-over
-report walk
-line=$(py walk "$(cygpath -m "$W/walk.rec")"); echo "note walk.rec $line"
-lost=$(echo "$line" | field gaps)
-verdict "$([ "${line%% *}" = OK ] && [ "$lost" = 0 ] && echo 1)" "a walk with two rounds or more, poses without a missing tick: $lost gaps"
-line=$(py follow "$(cygpath -m "$W/walk.rec")"); echo "note FOLLOW $line"
-median=$(echo "$line" | field lag_median); p95=$(echo "$line" | field lag_p95)
-verdict "$(le "$median" 4 && le "$p95" 6 && echo 1)" "eye to the eye point of the faces in view, blocks: median $median p95 $p95"
-verdict "$(le "$(echo "$line" | field unnamed_max)" 3 && echo 1)" "faces unnamed at most $(echo "$line" | field unnamed_max)"
-verdict "$([ "$(echo "$line" | field mixed)" = 0 ] && [ "$(echo "$line" | field judged)" -gt 100 ] && echo 1)" "faces in view of one eye point: $(echo "$line" | field mixed) of $(echo "$line" | field judged) poses mixed"
-# W2f's walk: 299 ms between sets in the median (evidence/w2f.md); a tenth for the run's spread
-ms=$(echo "$line" | field ms_between_sets); verdict "$(le "${ms%/*}" 329 && echo 1)" "sets no rarer than in W2f's walk: $ms ms between them (median/p95)"
-verdict "$([ "$stopped_one" = 1 ] && echo 1)" "after a stop all six faces are of the present eye: $stopped"
-echo "note $(said 'SESSION ' | tail -1 | sed 's/^\[watch\] //')"
-echo "note RECORDING $(cygpath -m "$W/walk.rec") $(sha256sum "$W/walk.rec" | cut -d' ' -f1)"
-thin=$(py follow "$(cygpath -m "$W/walk.rec")" thin); gaps_thin=$(py walk "$(cygpath -m "$W/walk.rec")" thin | field gaps); ms=$(echo "$thin" | field ms_between_sets)
-verdict "$(! le "${ms%/*}" 329 && [ "${gaps_thin:-0}" -gt "$lost" ] && echo 1)" "negative control: every other set and tenth pose left out, the checks see $ms ms and $gaps_thin gaps"
+# which rule of the cube and how many faces a second: $1 single faces on|off, $2 faces a second
+rule(){ m "single $1"; m "cube_rate $2"; sleep 1; }
+# --- 45 s of walking at the forest edge with jumps, three headings, turns while walking, a stop; recorded to $1.rec, the numbers in F_$1
+walked(){
+  local name=$1 line lost
+  stand -240 32 0; rule "$2" "$3"; session "$name"
+  next "STANDIN x" "watch report x" >/dev/null
+  # jumping (survival: the key never starts a flight)
+  run "gamemode survival"; w keys jump
+  leg 0 9 50 5 0 5
+  leg 120 9 -50 5 0 5
+  leg 240 9 50 5 0 5
+  w keys
+  run "gamemode creative"; line=$(next "STANDIN walking" "watch report walking"); echo "note $name ${line#\[watch\] STANDIN }"
+  sleep 5; screen "$name"; over
+  line=$(py walk "$(cygpath -m "$W/$name.rec")"); echo "note $name.rec $line"
+  lost=$(echo "$line" | field gaps)
+  verdict "$([ "${line%% *}" = OK ] && [ "$lost" = 0 ] && echo 1)" "$name: poses without a missing tick: $lost gaps"
+  line=$(py follow "$(cygpath -m "$W/$name.rec")"); echo "note FOLLOW $name $line"
+  printf -v "F_$name" '%s' "$line ticks_missing=$(py walk "$(cygpath -m "$W/$name.rec")" | field ticks_missing)"
+  median=$(echo "$line" | field lag_median); p95=$(echo "$line" | field lag_p95)
+  verdict "$(le "$median" 4 && le "$p95" 6 && echo 1)" "$name: eye to the eye point of the farthest face in view, blocks: median $median p95 $p95"
+  verdict "$(le "$(echo "$line" | field unnamed_max)" 3 && echo 1)" "$name: faces unnamed at most $(echo "$line" | field unnamed_max)"
+  # W2f's walk: 299 ms between sets in the median (evidence/w2f.md); a tenth for the run's spread
+  ms=$(echo "$line" | field ms_between_sets); verdict "$(le "${ms%/*}" 329 && echo 1)" "$name: sets no rarer than in W2f's walk: $ms ms between them (median/p95)"
+  verdict "$([ "$SCREEN_ONE" = 1 ] && echo 1)" "$name: after a stop all six faces are of the present eye: $SCREEN"
+  line=$(said 'SESSION ' | tail -1 | sed 's/^\[watch\] //'); echo "note $name $line"
+  if [ "$2" = on ]; then verdict "$([ "$(echo "$line" | field cube_faces)" = "$(echo "$line" | field rounds)" ] && echo 1)" "$name: every round one face ($(echo "$line" | field cube_faces) faces, $(echo "$line" | field rounds) rounds)"
+  else verdict "$([ "$(py follow "$(cygpath -m "$W/$name.rec")" | field mixed)" = 0 ] && [ "$(py follow "$(cygpath -m "$W/$name.rec")" | field judged)" -gt 100 ] && echo 1)" "$name: faces in view of one eye point"; fi
+}
+# the setting's default first: the watch side waits for these recordings
+walked rounds5 off 5; walked single5 on 5; walked rounds10 off 10; walked single10 on 10
+for key in lag_median lag_p95 lag_max each_median each_p95 weighted_median weighted_p95 step_median step_p95 step_max faces_per_s kB_per_s ms_between_sets ticks_missing mixed; do
+  row="$key"; for name in rounds5 single5 rounds10 single10; do v=F_$name; row="$row $name=$(echo "${!v}" | field $key)"; done; echo "note TABLE $row"
+done
+for name in rounds5 single5; do report $name; echo "note RECORDING $name $(cygpath -m "$W/$name.rec") $(sha256sum "$W/$name.rec" | cut -d' ' -f1)"; done
+rule off 5
+thin=$(py follow "$(cygpath -m "$W/rounds5.rec")" thin); gaps_thin=$(py walk "$(cygpath -m "$W/rounds5.rec")" thin | field gaps); ms=$(echo "$thin" | field ms_between_sets)
+verdict "$(! le "${ms%/*}" 329 && [ "${gaps_thin:-0}" -gt 0 ] && echo 1)" "negative control: every other set and tenth pose left out, the checks see $ms ms and $gaps_thin gaps"
 
 # --- each rule of the cube switched off in turn, on one leg at 45 degrees to the walk: two faces in view
 broken(){
@@ -97,6 +108,27 @@ lose(){
   stand -240 32 0; session "$1"; sleep 2; n=$(said "STANDIN dropped far" | wc -l)
   run "tp @s ~3 ~ ~"; sleep 0.4; w drop far; await "STANDIN dropped far" $((n + 1)) >/dev/null; sleep 6; screen "$1"; over
 }
+# --- the rules of single faces switched off
+rule on 5
+broken none
+p95=$(echo "$line" | field lag_p95); ref=$p95
+verdict "$(le "$p95" 6 && echo 1)" "single faces on one leg at 45 degrees: lag p95 $p95"
+broken need
+verdict "$(! le "$(echo "$line" | field lag_p95)" 6 && echo 1)" "negative control: the order of the look instead of need, lag p95 $(echo "$line" | field lag_p95) (with it $ref)"
+broken standing
+verdict "$([ "$SCREEN_ONE" != 1 ] && echo 1)" "negative control: standing rule off with single faces, after the stop $SCREEN"
+# a move of 1 block, looked at within the second before the eye counts as standing; game yaw 0 = face 1 in view
+step(){
+  stand -240 32 0; session "$1"; sleep 3; run "tp @s ~1 ~ ~"; sleep 0.6; screen "$1"; over
+  front=$(echo "$SCREEN" | cut -d, -f2)
+}
+step step; verdict "$(le "$front" 0.05 && echo 1)" "single faces: a move of 1 block renews the face in view before the eye stands: $front ($SCREEN)"
+m "break step"; step step-off; m "break none"
+verdict "$(! le "$front" 0.05 && echo 1)" "negative control: step of 2 blocks instead of 0.25, the face in view stays: $front ($SCREEN)"
+lose loss-single
+echo "note single faces, a face lost with others behind it (passed over by their shown, accepted): 6 s later $SCREEN"
+rule off 5
+
 lose loss
 verdict "$([ "$SCREEN_ONE" = 1 ] && echo 1)" "a lost face is recovered, 6 s later all six of the present eye: $SCREEN"
 m "break giveup"; lose loss-giveup; m "break none"

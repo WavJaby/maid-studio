@@ -2,8 +2,8 @@
 `cube FILE DIR [BROKEN]`: the rounds' sizes and timing, the last six faces of one eye point as DIR/face0-5.jpg, their cross picture DIR/cross.png
 and the seam error of it (with BROKEN, of faces 1 and 3 swapped); `over DIR DRAWN.png`: face 0 with the drawn face set's edges over it.
 `walk FILE`: poses that move and turn, at least one with the look set by the game, and two whole rounds of the cube.
-`follow FILE [THIN]`: the cube as the watch has it against the poses: how far the faces in view were seen from, mixed eye points, faces unnamed,
-sets and bytes a second; with THIN, every tenth pose and every other set left out, to show that the gate's checks can fail."""
+`follow FILE [THIN]`: the cube as the watch has it against the poses: how far the faces in view were seen from (the farthest of a pose, each face,
+weighted by its share of the view), the step between two touching faces in view, mixed eye points, faces unnamed, sets and bytes a second; with THIN, every tenth pose and every other set left out, to show that the gate's checks can fail."""
 import math
 import struct
 import sys
@@ -136,21 +136,26 @@ def replay(all_):
     return watch
 
 
-def in_view(yaw, pitch):
-    """The faces the watch's square view of 70 degrees touches, no margin; wire angles, degrees."""
+# faces that share no edge
+OPPOSITE = ({0, 2}, {1, 3}, {4, 5})
+
+
+def shares(yaw, pitch):
+    """The faces the watch's square view of 70 degrees touches, each with its rays of 289, no margin; wire angles, degrees."""
     y, p = math.radians(yaw), math.radians(pitch)
     ahead, right, up = (math.cos(p) * math.cos(y), math.cos(p) * math.sin(y), math.sin(p)), (-math.sin(y), math.cos(y), 0.0), (-math.sin(p) * math.cos(y), -math.sin(p) * math.sin(y), math.cos(p))
     reach = math.tan(math.radians(35))
-    faces = set()
+    faces = {}
     for i in range(-8, 9):
         for j in range(-8, 9):
             x, z, h = (ahead[k] + reach * i / 8 * right[k] + reach * j / 8 * up[k] for k in range(3))
             if abs(h) > max(abs(x), abs(z)):
-                faces.add(4 if h > 0 else 5)
+                face = 4 if h > 0 else 5
             elif abs(x) >= abs(z):
-                faces.add(0 if x > 0 else 2)
+                face = 0 if x > 0 else 2
             else:
-                faces.add(1 if z > 0 else 3)
+                face = 1 if z > 0 else 3
+            faces[face] = faces.get(face, 0) + 1
     return faces
 
 
@@ -175,6 +180,7 @@ def follow(path, thin=None):
     # the look last steady since, and the last jump no walking makes
     turned, jumped, steady = 0, 0, None
     lag, mixed, judged, unnamed, named, started, sets, kinds = [], 0, 0, 0, 0, [], [], {}
+    each, weighted, step = [], [], []
     for ms, kind, body in all_:
         watch.take(kind, body)
         if kind == FROM_WATCH and body[32] == 129:
@@ -199,10 +205,14 @@ def follow(path, thin=None):
         if eye is not None and apart(now, eye) > 8:
             jumped = ms
         eye = now
-        view = in_view(*look)
+        view = shares(*look)
         if len(watch.come) < 6 or ms - jumped < 2000:
             continue
-        lag.append(max(apart(eye, watch.shown[f][0]) for f in view))
+        off = {f: apart(eye, watch.shown[f][0]) for f in view}
+        lag.append(max(off.values()))
+        each += off.values()
+        weighted.append(sum(off[f] * n for f, n in view.items()) / sum(view.values()))
+        step.append(max((apart(watch.shown[a][0], watch.shown[b][0]) for a in view for b in view if a != b and {a, b} not in OPPOSITE), default=0))
         # the moment after a turn: the round of the face that came into view is on its way
         if ms - turned >= 1500 and len(view) > 1:
             judged += 1
@@ -214,7 +224,9 @@ def follow(path, thin=None):
     between = [b - a for a, b in zip(sets, sets[1:])]
     most = max((sum(1 for t in started if a <= t < a + 1000) for a in started), default=0)
     by_kind = ",".join(f"{NAMES.get(k, k)}:{v / seconds / 1000:.1f}" for k, v in sorted(kinds.items()))
+    spread = lambda name, values: f"{name}_median={quantile(values, 0.5):.2f} {name}_p95={quantile(values, 0.95):.2f} "
     return (f"OK seconds={seconds:.1f} lag_median={quantile(lag, 0.5):.2f} lag_p95={quantile(lag, 0.95):.2f} lag_max={max(lag):.2f} "
+            + spread("each", each) + spread("weighted", weighted) + spread("step", step) + f"step_max={max(step):.2f} "
             f"mixed={mixed} judged={judged} unnamed_max={unnamed} end_apart={end:.2f} faces={len(started)} faces_per_s={len(started) / seconds:.2f} faces_in_a_second={most} "
             f"rounds={len(watch.rounds)} sets={len(sets)} ms_between_sets={quantile(between, 0.5)}/{quantile(between, 0.95)} kB_per_s={sum(kinds.values()) / seconds / 1000:.1f} by_kind={by_kind}")
 
