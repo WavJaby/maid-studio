@@ -23,8 +23,6 @@ pub const QUALITY: &str = "jpeg_quality";
 pub const QUALITY_DEFAULT: u8 = 85;
 /// Faces of the cube a second at most.
 pub const CUBE_RATE: &str = "cube_faces_per_second";
-/// Each face of the cube on its own, by need, instead of the faces in view together. To compare on the watch; one of the two rules goes afterwards.
-pub const CUBE_SINGLE: &str = "cube_single_faces";
 pub const KEY: &str = "end_remote";
 
 /// `config/horizon_watch/`: `link.txt` with address and key, `refused` = the stamp of the access file whose key was refused.
@@ -157,12 +155,12 @@ pub fn session() -> Option<u32> {
 pub fn put_set(session: u32, palette: &Palette, set: &Set) {
     with(|l| l.session.put_set(session, palette, set));
 }
-pub fn put_cube(session: u32, eye: [f64; 3], faces: Vec<(u8, Vec<u8>)>) {
-    with(|l| l.session.put_cube(session, eye, faces, l.begin.elapsed()));
+pub fn put_face(session: u32, eye: [f64; 3], face: u8, jpeg: Vec<u8>) {
+    with(|l| l.session.put_face(session, eye, face, jpeg, l.begin.elapsed()));
 }
 #[cfg(watch_probe)]
 pub fn break_rule(rule: &str) {
-    let rule = ["order", "refresh", "standing", "mask", "cap", "giveup", "step", "need"].into_iter().find(|r| *r == rule).unwrap_or("");
+    let rule = ["order", "refresh", "standing", "cap", "giveup", "step", "need"].into_iter().find(|r| *r == rule).unwrap_or("");
     with(|l| l.session.broken = rule);
 }
 /// Faces above which leaves turn solid, and the faces of a set at most.
@@ -197,10 +195,9 @@ pub fn before(host: &mut dyn ClientHost) {
         }
     }
     let rate = host.setting_f64(CUBE_RATE).map_or(FACES_A_SECOND, |v| v.clamp(1.0, 10.0) as u8);
-    let single = host.setting_bool(CUBE_SINGLE).unwrap_or(false);
     let playing = host.local_player().is_some();
     with(|l| {
-        (l.session.faces_a_second, l.session.single_faces) = (rate, single);
+        l.session.faces_a_second = rate;
         let now = l.begin.elapsed();
         let left = std::mem::take(&mut l.left);
         l.access(host, on, now);
@@ -378,10 +375,10 @@ pub fn after(host: &mut dyn ClientHost) {
             let session = &mut l.session;
             on_socket(host, route.local(), &mut l.local, |socket| session.send(now, |message| route.send(socket, message)));
         }
-        l.session.next_cube(eye, now).and_then(|mask| Some((l.session.id()?, mask)))
+        l.session.face_due(eye, now).and_then(|face| Some((l.session.id()?, face)))
     });
-    if let Some((session, mask)) = cube {
-        crate::camera::cube_next(session, mask);
+    if let Some((session, face)) = cube {
+        crate::camera::capture_face(session, face);
     }
 }
 

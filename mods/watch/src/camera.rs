@@ -8,8 +8,8 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 pub const VIEW_ID: u64 = 0x77617463;
-/// Readbacks under way at most; a frame finding none free is skipped, never waited for. One a face of the cube.
-const RING: usize = CUBE;
+/// Readbacks under way at most; a frame finding none free is skipped, never waited for.
+const RING: usize = 6;
 /// Game yaw and pitch of the cube's faces, in the wire's order; the wire's yaw is the game's + 90.
 const FACES: [[f32; 2]; CUBE] = [[-90.0, 0.0], [0.0, 0.0], [90.0, 0.0], [180.0, 0.0], [-90.0, -90.0], [-90.0, 90.0]];
 
@@ -38,26 +38,24 @@ struct Camera {
     format: String,
     #[cfg(watch_probe)]
     save: Option<String>,
-    /// A face was asked of this frame: the frame's time counts as one of a round.
+    /// A face was asked of this frame: the frame's time counts as one that drew a face.
     #[cfg(watch_probe)]
     drew: bool,
     cube: Option<Capture>,
-    /// Number of the last cube asked for: a picture of an abandoned one finds no other to join.
+    /// Number of the last face asked for: a picture of an abandoned one finds no capture of its number.
     cubes: u32,
 }
 
-/// Views of some faces from one eye point, one a frame, then encoded away from the game.
+/// The view of one face of the cube from one eye point, then encoded away from the game.
 struct Capture {
     number: u32,
     session: u32,
     eye: [f64; 3],
-    faces: Vec<usize>,
-    /// Which faces, and how many of them had their view drawn; whether one was asked of this frame.
-    begun: usize,
+    face: usize,
+    /// Its view was asked of this frame; drawn; its picture came.
     asked: bool,
-    /// Faces whose picture came.
-    read: usize,
-    jpeg: [Vec<u8>; CUBE],
+    drawn: bool,
+    read: bool,
 }
 
 static CAMERA: Mutex<Camera> = Mutex::new(Camera {
@@ -96,22 +94,21 @@ pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
-/// The faces of `mask` for the session from where the eye is at the next frame, unless a capture is under way for it.
-pub fn cube_next(session: u32, mask: u8) {
+/// The face for the session from where the eye is at the next frame, unless a capture is under way for it.
+pub fn capture_face(session: u32, face: u8) {
     let mut c = camera();
     let Some((eye, ..)) = c.pose else { return };
     if c.cube.as_ref().is_none_or(|cube| cube.session != session) {
         c.cubes += 1;
-        let faces = (0..CUBE).filter(|f| mask & 1 << f != 0).collect();
-        c.cube = Some(Capture { number: c.cubes, session, eye, faces, begun: 0, asked: false, read: 0, jpeg: Default::default() });
+        c.cube = Some(Capture { number: c.cubes, session, eye, face: usize::from(face), asked: false, drawn: false, read: false });
     }
 }
 
 pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
     let mut c = camera();
-    if let Some(cube) = c.cube.as_mut().filter(|cube| cube.begun < cube.faces.len()) {
+    if let Some(cube) = c.cube.as_mut().filter(|cube| !cube.drawn) {
         cube.asked = true;
-        let (eye, [yaw, pitch]) = (cube.eye, FACES[cube.faces[cube.begun]]);
+        let (eye, [yaw, pitch]) = (cube.eye, FACES[cube.face]);
         #[cfg(watch_probe)]
         {
             c.drew = true;
@@ -137,8 +134,8 @@ pub fn begin_shot() -> Option<Shot> {
     c.in_flight += 1;
     let face = c.cube.as_mut().filter(|cube| cube.asked).map(|cube| {
         cube.asked = false;
-        cube.begun += 1;
-        (cube.number, cube.faces[cube.begun - 1])
+        cube.drawn = true;
+        (cube.number, cube.face)
     });
     Some(Shot {
         #[cfg(watch_probe)]
@@ -152,8 +149,8 @@ pub fn begin_shot() -> Option<Shot> {
 pub fn end_shot(buffer: Box<dyn Any + Send>) {
     let mut c = camera();
     c.in_flight -= 1;
-    // every view drawn, nothing on its way and a face missing: a readback failed, start over at the next request
-    if c.in_flight == 0 && c.cube.as_ref().is_some_and(|cube| cube.begun == cube.faces.len() && cube.read < cube.faces.len()) {
+    // drawn, nothing on its way and no picture: the readback failed, start over at the next request
+    if c.in_flight == 0 && c.cube.as_ref().is_some_and(|cube| cube.drawn && !cube.read) {
         c.cube = None;
     }
     c.free.push(buffer);
@@ -219,13 +216,13 @@ pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8)
     };
     let quality = crate::link::quality();
     match camera().cube.as_mut().filter(|cube| cube.number == number) {
-        Some(cube) => cube.read += 1,
+        Some(cube) => cube.read = true,
         None => return,
     }
     std::thread::spawn(move || encode(number, face, &picture, quality));
 }
 
-/// The last face of a capture to be encoded hands them all on; one that gave no file drops the capture, for a new one to follow.
+/// Hands the file on; a picture that gave none drops the capture, for a new one to follow.
 fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
     #[cfg(watch_probe)]
     let start = Instant::now();
@@ -234,19 +231,9 @@ fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
     let jpeg = crate::jpeg::encode(&rgb, picture.size[0] as u16, quality);
     #[cfg(watch_probe)]
     say!("CUBE face={face} bytes={} encode_ms={:.2}", jpeg.len(), start.elapsed().as_secs_f64() * 1000.0);
-    let whole = {
-        let mut c = camera();
-        let Some(cube) = c.cube.as_mut().filter(|cube| cube.number == number) else { return };
-        if jpeg.is_empty() {
-            c.cube = None;
-            return;
-        }
-        cube.jpeg[face] = jpeg;
-        if cube.faces.iter().all(|&f| !cube.jpeg[f].is_empty()) { c.cube.take() } else { None }
-    };
-    if let Some(mut cube) = whole {
-        let faces = cube.faces.iter().map(|&f| (f as u8, std::mem::take(&mut cube.jpeg[f]))).collect();
-        crate::link::put_cube(cube.session, cube.eye, faces);
+    let cube = camera().cube.take_if(|cube| cube.number == number);
+    if let Some(cube) = cube.filter(|_| !jpeg.is_empty()) {
+        crate::link::put_face(cube.session, cube.eye, face as u8, jpeg);
     }
 }
 
