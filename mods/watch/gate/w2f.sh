@@ -87,7 +87,7 @@ verdict "$([ "$o" = "1 2 0 4 3 5 " ] && echo 1)" "in view first, neighbours, up,
 m "order off"; o=$(order_check order-off | tail -1); m "order on"
 verdict "$([ "$o" != "1 2 0 4 3 5 " ] && echo 1)" "negative control: order rule off, the check sees $o"
 
-# --- the refresh rule: a turn starts nothing, 8 blocks and 15 s do
+# --- the refresh rule: a turn starts nothing, 8 blocks and 15 s do. At least one cube each: a fall after the teleport is another 8 blocks
 refresh_check(){
   stand -240 32 0; session "$1"; local n; n=$(faces_seen)
   w look 90,0; sleep 2; w look 180,0; sleep 2; w look 0,0
@@ -96,9 +96,9 @@ refresh_check(){
   sleep 17; AGED=$(($(faces_seen) - n)); over
 }
 refresh_check refresh
-verdict "$([ "$TURNED" = 0 ] && [ "$WALKED" = 6 ] && [ "$AGED" = 6 ] && echo 1)" "faces after a turn $TURNED, 12 blocks on $WALKED, 17 s later $AGED"
+verdict "$([ "$TURNED" = 0 ] && [ "$WALKED" -ge 6 ] && [ "$AGED" -ge 6 ] && echo 1)" "faces after a turn $TURNED, 12 blocks on $WALKED, 17 s later $AGED"
 m "refresh off"; refresh_check refresh-off; m "refresh on"
-verdict "$([ "$WALKED" != 6 ] && [ "$AGED" != 6 ] && echo 1)" "negative control: refresh rule off, the check sees $WALKED and $AGED"
+verdict "$([ "$WALKED" = 0 ] && [ "$AGED" = 0 ] && echo 1)" "negative control: refresh rule off, the check sees $WALKED and $AGED"
 
 # --- a village on a platform above the forest
 village
