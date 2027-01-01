@@ -27,19 +27,22 @@ over(){ next "STANDIN closed" "remote off" >/dev/null; }
 # the faces of the last $1 taken, in the order taken
 order_of(){ said "STANDIN face=" | tail -"$1" | sed 's/.* face=\([0-9]\).*/\1/' | tr '\n' ' '; }
 py(){ python -I "$MOD/gate/record.py" "$@" | tr -d '\r'; }
-# cube $1: sizes, seam, encode time
+# cube $1: sizes, seam, encode time. The seam check is for the mapping: a right one measures 1-3 (terrain that one face has and its neighbour lacks
+# counts too), a face swapped or turned above 12.
 report(){
   local d; d=$W/$1; mkdir -p "$d"
   line=$(py cube "$(cygpath -m "$W/$1.rec")" "$(cygpath -m "$d")"); echo "note $1 $line"
-  verdict "$(awk -v s="$(echo "$line" | field seam)" 'BEGIN{exit !(s > 0 && s < 2)}' && [ "${line%% *}" = OK ] && echo 1)" "$1: six faces join without a seam (seam $(echo "$line" | field seam))"
+  verdict "$(awk -v s="$(echo "$line" | field seam)" 'BEGIN{exit !(s > 0 && s < 6)}' && [ "${line%% *}" = OK ] && echo 1)" "$1: six faces join without a seam (seam $(echo "$line" | field seam))"
 }
 
 # --- 60 s of walking at the forest edge (w2a's forest place), three headings in turn, on foot; first, since the watch side waits for this recording
 stand -240 32 0
 session walk
 next "STANDIN x" "watch report x" >/dev/null
-run "gamemode survival"
-for i in 1 2 3 4; do for yaw in 0 120 240; do w look $yaw,0; w walk 1,0; sleep 5; done; done
+# as w2a walks: from its forest place, each heading anew, jumping (survival: the key never starts a flight)
+run "gamemode survival"; w keys jump
+for yaw in 0 120 240; do run "tp @s -240.5 200 32.5"; run "execute positioned -240 0 32 positioned over motion_blocking_no_leaves run tp @s ~ ~ ~"; sleep 1; w look $yaw,0; w walk 1,0; sleep 19; w walk 0,0; done
+w keys
 w walk 0,0; run "gamemode creative"; line=$(next "STANDIN walking" "watch report walking"); echo "note ${line#\[watch\] STANDIN }"
 over
 report walk
@@ -62,12 +65,12 @@ await "STANDIN face=.* rounds=2 " $((SEEN2 + 1)) 40 >/dev/null
 over
 report forest
 broken=$(py cube "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/forest")" broken)
-verdict "$(awk -v s="$(echo "$broken" | field seam)" 'BEGIN{exit !(s > 2)}' && echo 1)" "negative control: two faces swapped is a seam ($(echo "$broken" | field seam))"
+verdict "$(awk -v s="$(echo "$broken" | field seam)" 'BEGIN{exit !(s > 6)}' && echo 1)" "negative control: two faces swapped is a seam ($(echo "$broken" | field seam))"
 cargo run -q --manifest-path "$MOD/host/Cargo.toml" --bin face_over -- "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/forest/drawn.png")" > "$W/over.log" 2>&1 && echo "note OVER $(cat "$W/over.log") $(py over "$(cygpath -m "$W/forest")" "$(cygpath -m "$W/forest/drawn.png")")"
 echo "note FRAME $(said 'RESULT frame-' | sed 's/^\[watch\] RESULT //' | sed 's/\(frame-[a-z]*\) .*frame_ms=\([^ ]*\).*face_frames=\([^ ]*\) face_frame_ms=\([^ ]*\).*/\1 frame_ms=\2 face_frames=\3 face_frame_ms=\4/' | tr '\n' ';')"
 
 # --- a jump tapped within one tick still leaves the ground
-run "tp @s 0.5 200 0.5 0 0"; run "fill -3 199 -3 3 199 3 minecraft:smooth_stone"; run "fill -3 200 -3 3 204 3 minecraft:air"; run "gamemode survival"; sleep 3
+run "tp @s 0.5 200 0.5 0 0"; settle 6; run "fill -3 199 -3 3 199 3 minecraft:smooth_stone"; run "fill -3 200 -3 3 204 3 minecraft:air"; run "tp @s 0.5 200 0.5 0 0"; run "gamemode survival"; sleep 3
 session tap; sleep 1
 read -r _ y0 _ <<<"$(data Pos)"; top=$y0
 m "watch tapjump"
