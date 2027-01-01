@@ -63,7 +63,7 @@ over
 report walk
 line=$(py walk "$(cygpath -m "$W/walk.rec")"); echo "note walk.rec $line"
 lost=$(echo "$line" | field gaps)
-verdict "$([ "${line%% *}" = OK ] && [ "$lost" = "$(echo "$line" | field window_full)" ] && echo 1)" "a walk with two rounds or more, poses without a missing tick: $lost gaps"
+verdict "$([ "${line%% *}" = OK ] && [ "$lost" = 0 ] && echo 1)" "a walk with two rounds or more, poses without a missing tick: $lost gaps"
 line=$(py follow "$(cygpath -m "$W/walk.rec")"); echo "note FOLLOW $line"
 median=$(echo "$line" | field lag_median); p95=$(echo "$line" | field lag_p95)
 verdict "$(le "$median" 4 && le "$p95" 6 && echo 1)" "eye to the eye point of the faces in view, blocks: median $median p95 $p95"

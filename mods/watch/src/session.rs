@@ -5,7 +5,7 @@ use crate::wire::{self, CUBE, FromWatch, Input, Look, Phase, Pose};
 use std::collections::VecDeque;
 use std::time::Duration;
 
-/// Bytes sent and not yet counted by the watch, all types together; a larger message goes alone.
+/// Bytes sent and not yet counted by the watch, above which only a pose still goes; a larger message goes alone. Poses count too: at most 6.4 KB over it, 64 B a tick until `STOP`.
 pub const WINDOW: u32 = 32 * 1024;
 /// Bytes a second in all.
 pub const RATE: f64 = 150_000.0;
@@ -509,14 +509,14 @@ impl Session {
             r.next_face(now, rate, broken);
             // nothing is valid before `world`; then the pose, which is small and old at once
             let pose = r.pose.filter(|_| r.sent > 0).map(|p| wire::pose(&Pose { seq: r.seq, look: r.tell, ..p }));
-            // a pose leaves in its tick, only the window holds it; its bytes are charged, so the rate over time stays
+            // a pose leaves in its tick, past rate and window: held back, it is a visible stop on the watch. Its bytes are charged, so the rate over time stays
             if pose.is_none() && self.credit <= 0.0 {
                 return;
             }
             let from_set = r.set.front();
             let Some(message) = pose.as_ref().or(from_set).or(r.pieces.front()) else { return };
             let (length, open, kind) = (message.len() as u32, r.sent - r.received, message[wire::HEADER]);
-            if (open > 0 && open + length > WINDOW) || !send(message) {
+            if (pose.is_none() && open > 0 && open + length > WINDOW) || !send(message) {
                 return;
             }
             if pose.is_some() {

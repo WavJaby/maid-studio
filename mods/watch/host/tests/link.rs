@@ -280,6 +280,27 @@ fn a_pose_leaves_in_its_tick_however_far_the_credit_is_behind() {
     }
 }
 
+/// A watch whose count stands still: no set or texture passes the window, every pose does, and the rest follows once it counts.
+#[test]
+fn a_full_window_holds_no_pose() {
+    let mut b = Bench::new();
+    b.session.put_set(42, &palette(), &set(186, 1500));
+    b.answers = false;
+    (0..20).for_each(|_| b.tick());
+    let (held, open) = (b.sent.len(), b.got);
+    // more than the room a waiting piece of 8 KB leaves
+    for tick in 0..150 {
+        b.session.receive(&watch::input(&input(1, 0)), ms(b.now));
+        b.session.put_pose(Pose { tick, ..Pose::default() });
+        b.tick();
+    }
+    assert_eq!(b.kinds()[held..], [wire::POSE; 150]);
+    assert!(b.got > WINDOW && b.got - open == 150 * 64, "counted like the rest");
+    b.answers = true;
+    b.tick();
+    assert!(b.kinds()[held + 150..].iter().any(|k| *k != wire::POSE));
+}
+
 #[test]
 fn a_refused_message_is_offered_again() {
     let mut b = Bench::new();
