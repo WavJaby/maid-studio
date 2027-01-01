@@ -3,10 +3,10 @@ use crate::aim::{self, Aim};
 use crate::input::{self, Move};
 use crate::local::LocalSocket;
 use crate::route::{Access, Dial, Event, News, Relay, Route, Sent, Socket};
-use crate::session::{Act, Session};
+use crate::session::{Act, FACES_A_SECOND, Session};
 use crate::set::Set;
 use crate::textures::Palette;
-use crate::wire::{CUBE, Look, Phase, Pose};
+use crate::wire::{Look, Phase, Pose};
 use mod_api::{ClientHost, CrosshairTarget, WebSocketError, WebSocketEvent, WebSocketMessage, WebSocketTicket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -21,6 +21,8 @@ pub const SOLID: &str = "solid_leaves";
 pub const FACES: &str = "faces";
 pub const QUALITY: &str = "jpeg_quality";
 pub const QUALITY_DEFAULT: u8 = 85;
+/// Faces of the cube a second at most.
+pub const CUBE_RATE: &str = "cube_faces_per_second";
 pub const KEY: &str = "end_remote";
 
 /// `config/horizon_watch/`: `link.txt` with address and key, `refused` = the stamp of the access file whose key was refused.
@@ -153,16 +155,13 @@ pub fn session() -> Option<u32> {
 pub fn put_set(session: u32, palette: &Palette, set: &Set) {
     with(|l| l.session.put_set(session, palette, set));
 }
-pub fn put_cube(session: u32, eye: [f64; 3], faces: [Vec<u8>; CUBE]) {
-    with(|l| l.session.put_cube(session, eye, faces, l.begin.elapsed()));
+pub fn put_face(session: u32, eye: [f64; 3], face: u8, jpeg: Vec<u8>) {
+    with(|l| l.session.put_face(session, eye, face, jpeg, l.begin.elapsed()));
 }
 #[cfg(watch_probe)]
-pub fn plain_order(plain: bool) {
-    with(|l| l.session.plain_order = plain);
-}
-#[cfg(watch_probe)]
-pub fn no_refresh(off: bool) {
-    with(|l| l.session.no_refresh = off);
+pub fn break_rule(rule: &str) {
+    let rule = ["order", "refresh", "standing", "cap", "giveup", "step", "need"].into_iter().find(|r| *r == rule).unwrap_or("");
+    with(|l| l.session.broken = rule);
 }
 /// Faces above which leaves turn solid, and the faces of a set at most.
 pub fn limit() -> crate::faces::Limit {
@@ -195,8 +194,10 @@ pub fn before(host: &mut dyn ClientHost) {
             to.store(value as usize, Relaxed);
         }
     }
+    let rate = host.setting_f64(CUBE_RATE).map_or(FACES_A_SECOND, |v| v.clamp(1.0, 10.0) as u8);
     let playing = host.local_player().is_some();
     with(|l| {
+        l.session.faces_a_second = rate;
         let now = l.begin.elapsed();
         let left = std::mem::take(&mut l.left);
         l.access(host, on, now);
@@ -374,10 +375,10 @@ pub fn after(host: &mut dyn ClientHost) {
             let session = &mut l.session;
             on_socket(host, route.local(), &mut l.local, |socket| session.send(now, |message| route.send(socket, message)));
         }
-        l.session.id().filter(|_| l.session.wants_cube(eye, now))
+        l.session.face_due(eye, now).and_then(|face| Some((l.session.id()?, face)))
     });
-    if let Some(session) = cube {
-        crate::camera::cube_next(session);
+    if let Some((session, face)) = cube {
+        crate::camera::capture_face(session, face);
     }
 }
 

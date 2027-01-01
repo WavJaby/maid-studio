@@ -55,9 +55,9 @@ run "tp @s -240 ~1 32 90 0"; sleep 2; w look 140,-5; sleep 2; w look 140,35; sle
 next "STANDIN closed" "remote off" >/dev/null
 line=$(python -I "$MOD/gate/record.py" walk "$W/walk.rec" | tr -d '\r'); echo "note walk.rec $line"
 verdict "$([ "${line%% *}" = OK ] && echo 1)" "recording while walking and turning, with a teleport: ${line#OK }"
-# a pose a client tick; only the watch's window may hold one back
-lost=$(echo "$line" | field gaps); full=$(echo "$line" | field window_full)
-verdict "$([ -n "$lost" ] && [ "$lost" = "$full" ] && echo 1)" "poses of one session without a missing tick: $lost gaps, $(echo "$line" | field ticks_missing) ticks, $full of them with the window full, of $(echo "$line" | field poses) poses"
+# a pose a client tick, whatever else is on its way
+lost=$(echo "$line" | field gaps)
+verdict "$([ "$lost" = 0 ] && echo 1)" "poses of one session without a missing tick: $lost gaps, $(echo "$line" | field ticks_missing) ticks, of $(echo "$line" | field poses) poses"
 
 # --- the rest: each thing the watch may do, and every way a session ends
 state(){ STATES=$((STATES + 1)); next "STATE s$STATES " "state s$STATES"; }
@@ -122,9 +122,9 @@ verdict $broke "negative control: release rule off, the same silence leaves the 
 # a set and a face taken without a `shown`
 w drop set; w walk 1,0; line=$(await "STANDIN dropped set" 1 10); w walk 0,0; line=$(await "STANDIN again set" 1 10); ms=$(echo "$line" | field after_ms)
 verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a set not shown goes again as a new one after $ms ms"
-# the next round is due by the age of the last
-sleep 3; w drop far; line=$(await "STANDIN dropped far" 1 25); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
-verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a face not shown goes again after $ms ms"
+# after a move the face in view goes at once, the five others once the eye stands: the last of those has none behind it, whose `shown` would pass over it
+home; sleep 3; run "tp @s ~1 ~ ~"; sleep 0.5; w drop far 4; line=$(await "STANDIN dropped far" 1 25); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
+verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a face not shown is given up and goes again after $ms ms"
 w look 0,0; sleep 3
 # bytes a second by type, standing and walking
 home; next "STANDIN x" "watch report x" >/dev/null; sleep 10; line=$(next "STANDIN stand-flat" "watch report stand-flat"); echo "note ${line#\[watch\] STANDIN }"

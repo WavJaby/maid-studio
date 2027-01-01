@@ -48,6 +48,14 @@ impl Writer {
         self.0.extend_from_slice(&bytes);
         self
     }
+    /// An eye point on the game's axes, as x, z, y of block i32 and fraction u16.
+    fn eye(&mut self, at: [f64; 3]) -> &mut Self {
+        for i in [0, 2, 1] {
+            let block = at[i].floor();
+            self.put((block as i32).to_le_bytes()).put((((at[i] - block) * 65536.0) as u16).to_le_bytes());
+        }
+        self
+    }
     fn done(mut self) -> Vec<u8> {
         let payload = (self.0.len() - HEADER) as u32;
         self.0[24..28].copy_from_slice(&payload.to_le_bytes());
@@ -119,11 +127,7 @@ pub struct Pose {
 
 pub fn pose(p: &Pose) -> Vec<u8> {
     let mut w = Writer::new(POSE, 31);
-    w.put(p.tick.to_le_bytes()).put(p.seq.to_le_bytes());
-    for i in [0, 2, 1] {
-        let block = p.eye[i].floor();
-        w.put((block as i32).to_le_bytes()).put((((p.eye[i] - block) * 65536.0) as u16).to_le_bytes());
-    }
+    w.put(p.tick.to_le_bytes()).put(p.seq.to_le_bytes()).eye(p.eye);
     w.put([u8::from(p.flying) | u8::from(p.sneaking) << 1 | u8::from(p.in_water) << 2 | u8::from(p.look.is_some()) << 3]);
     for v in p.look.map_or([0; 2], look) {
         w.put(v.to_le_bytes());
@@ -131,10 +135,25 @@ pub fn pose(p: &Pose) -> Vec<u8> {
     w.done()
 }
 
-/// One piece of a face's JPEG: `offset` of `total` bytes. `round` is the same for the six faces of one cube, `id` new with every send.
-pub fn far(id: u32, face: u8, round: u8, offset: u32, total: u32, bytes: &[u8]) -> Vec<u8> {
-    let mut w = Writer::new(FAR, 14 + bytes.len());
-    w.put(id.to_le_bytes()).put([face, round]).put(offset.to_le_bytes()).put(total.to_le_bytes());
+/// What every piece of a face of the far cube says about it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Far {
+    /// New with every face sent, only grows.
+    pub id: u32,
+    pub face: u8,
+    /// The same for the faces captured together, and `mask` = which they are (bit a face); the watch swaps them together.
+    pub round: u8,
+    pub mask: u8,
+    /// Where the round was seen from, game axes.
+    pub eye: [f64; 3],
+    /// Bytes of the whole JPEG.
+    pub total: u32,
+}
+
+/// One piece of a face's JPEG, from `offset` of `total` bytes.
+pub fn far(of: &Far, offset: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut w = Writer::new(FAR, 32 + bytes.len());
+    w.put(of.id.to_le_bytes()).put([of.face, of.round, of.mask]).eye(of.eye).put(offset.to_le_bytes()).put(of.total.to_le_bytes());
     w.0.extend_from_slice(bytes);
     w.done()
 }
@@ -213,6 +232,7 @@ pub fn decode(message: &[u8]) -> Option<FromWatch> {
 #[cfg(watch_probe)]
 pub mod watch {
     use super::*;
+    use std::collections::VecDeque;
 
     pub fn hello() -> Vec<u8> {
         let mut w = Writer::new(HELLO, 6);
@@ -242,65 +262,111 @@ pub mod watch {
         w.done()
     }
 
-    /// A face taken in by the watch: answer with `shown` of this id; `jpeg` is None for a face of a round already whole (not stored).
-    #[derive(Debug, PartialEq)]
-    pub struct Taken {
-        pub id: u32,
-        pub face: u8,
-        pub round: u8,
-        pub jpeg: Option<Vec<u8>>,
+    /// Faces received and not yet decoded that the watch holds at most.
+    pub const SLOTS: usize = 3;
+
+    /// An eye point as `pose` and `far` carry it.
+    pub fn eye(at: &[u8]) -> [f64; 3] {
+        let part = |i: usize| f64::from(i32::from_le_bytes([at[i], at[i + 1], at[i + 2], at[i + 3]])) + f64::from(u16::from_le_bytes([at[i + 4], at[i + 5]])) / 65536.0;
+        [part(0), part(12), part(6)]
     }
 
-    /// The watch's cube: pieces in order of one id, six faces of one round make a set.
+    /// A face the watch decoded: answer with `shown` of its id. `whole`: it was the last of its round, which is on the screen now.
+    #[derive(Debug, PartialEq)]
+    pub struct Decoded {
+        pub head: Far,
+        pub jpeg: Vec<u8>,
+        pub whole: bool,
+    }
+
+    /// The watch's cube: pieces of one face in order, three slots until decoded in order, the faces of a round's mask swapped together.
     #[derive(Default)]
     pub struct Cube {
-        /// Id, face, round, total and the bytes so far.
-        piece: Option<(u32, u8, u8, u32, Vec<u8>)>,
-        /// Round of the set being built, its faces (bit each), and the last whole one.
-        round: Option<u8>,
-        held: u8,
-        pub whole: Option<u8>,
-        /// Rounds made whole, and sets dropped unfinished.
+        /// The face being received, and whether no slot was free for it.
+        piece: Option<(Far, Vec<u8>, bool)>,
+        slots: VecDeque<(Far, Vec<u8>)>,
+        /// A round of which nothing more is named: a face of it was refused.
+        void: Option<u8>,
+        /// Decoded faces of the round being gathered.
+        gathered: Vec<(Far, Vec<u8>)>,
+        /// Bit a face that came once since `world`: until all six did, each is shown as it is decoded.
+        come: u8,
+        /// Each face on the screen: its eye point and its file.
+        pub shown: [Option<([f64; 3], Vec<u8>)>; CUBE],
+        /// Rounds swapped, and rounds dropped unfinished.
         pub rounds: u32,
         pub dropped: u32,
     }
 
     impl Cube {
-        /// A `far` message; Err: a piece out of order or a value the format forbids.
-        pub fn take(&mut self, m: &[u8]) -> Result<Option<Taken>, &'static str> {
-            let body = m.get(HEADER + 1..).filter(|b| b.len() > 14).ok_or("short")?;
+        /// A `far` message; Some: a face arrived whole and took a slot. Err: a piece out of order or a value the format forbids.
+        pub fn take(&mut self, m: &[u8]) -> Result<Option<Far>, &'static str> {
+            let body = m.get(HEADER + 1..).filter(|b| b.len() > 33).ok_or("short")?;
             let u32_at = |at: usize| u32::from_le_bytes([body[at], body[at + 1], body[at + 2], body[at + 3]]);
-            let (id, face, round, offset, total, bytes) = (u32_at(0), body[4], body[5], u32_at(6), u32_at(10), &body[14..]);
-            if usize::from(face) >= CUBE || total == 0 || total as usize > FACE_MAX || bytes.len() > 8 * 1024 {
+            let head = Far { id: u32_at(0), face: body[4], round: body[5], mask: body[6], eye: eye(&body[7..25]), total: u32_at(29) };
+            let (offset, bytes) = (u32_at(25), &body[33..]);
+            let bit = 1u8.checked_shl(u32::from(head.face)).unwrap_or(0);
+            if usize::from(head.face) >= CUBE || head.mask >> CUBE != 0 || head.mask & bit == 0 || head.total == 0 || head.total as usize > FACE_MAX || bytes.len() > 8 * 1024 {
                 return Err("value");
             }
             if offset == 0 {
-                self.piece = Some((id, face, round, total, Vec::new()));
+                self.void = self.void.filter(|r| *r == head.round);
+                self.piece = Some((head, Vec::new(), self.slots.len() >= SLOTS));
             }
-            let Some((i, f, r, t, held)) = self.piece.as_mut() else { return Err("no start") };
-            if (*i, *f, *r, *t) != (id, face, round, total) || held.len() != offset as usize || held.len() + bytes.len() > total as usize {
+            let Some((of, held, full)) = self.piece.as_mut() else { return Err("no start") };
+            if *of != head || held.len() != offset as usize || held.len() + bytes.len() > head.total as usize {
                 return Err("order");
             }
             held.extend_from_slice(bytes);
-            if held.len() < total as usize {
+            if held.len() < head.total as usize {
                 return Ok(None);
             }
-            let jpeg = self.piece.take().map(|p| p.4);
-            if self.whole == Some(round) {
-                return Ok(Some(Taken { id, face, round, jpeg: None }));
+            let full = *full;
+            let jpeg = self.piece.take().map_or_else(Vec::new, |p| p.1);
+            if full {
+                self.refuse_round(head.round);
             }
-            if self.round != Some(round) {
-                if self.held != 0 {
-                    self.dropped += 1;
+            if self.void == Some(head.round) {
+                return Ok(None);
+            }
+            self.slots.push_back((head, jpeg));
+            Ok(Some(head))
+        }
+
+        /// A face the watch cannot take (the gates' lost face): nothing more of its round is named.
+        pub fn refuse(&mut self, round: u8) {
+            self.refuse_round(round);
+        }
+
+        fn refuse_round(&mut self, round: u8) {
+            self.void = Some(round);
+            self.slots.retain(|(h, _)| h.round != round);
+            if self.gathered.first().is_some_and(|(h, _)| h.round == round) {
+                self.gathered.clear();
+                self.dropped += 1;
+            }
+        }
+
+        /// The oldest face in a slot.
+        pub fn decode(&mut self) -> Option<Decoded> {
+            let (head, jpeg) = self.slots.pop_front()?;
+            if self.gathered.first().is_some_and(|(h, _)| h.round != head.round) {
+                self.gathered.clear();
+                self.dropped += 1;
+            }
+            if self.come != (1 << CUBE) - 1 {
+                self.come |= 1 << head.face;
+                self.shown[usize::from(head.face)] = Some((head.eye, jpeg.clone()));
+            }
+            self.gathered.push((head, jpeg.clone()));
+            let whole = self.gathered.iter().fold(0, |bits, (h, _)| bits | 1 << h.face) == head.mask;
+            if whole {
+                for (h, jpeg) in self.gathered.drain(..) {
+                    self.shown[usize::from(h.face)] = Some((h.eye, jpeg));
                 }
-                (self.round, self.held) = (Some(round), 0);
-            }
-            self.held |= 1 << face;
-            if self.held == (1 << CUBE) - 1 {
-                (self.whole, self.round, self.held) = (Some(round), None, 0);
                 self.rounds += 1;
             }
-            Ok(Some(Taken { id, face, round, jpeg }))
+            Some(Decoded { head, jpeg, whole })
         }
     }
 }
