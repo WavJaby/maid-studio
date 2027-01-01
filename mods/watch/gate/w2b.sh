@@ -122,8 +122,8 @@ verdict $broke "negative control: release rule off, the same silence leaves the 
 # a set and a face taken without a `shown`
 w drop set; w walk 1,0; line=$(await "STANDIN dropped set" 1 10); w walk 0,0; line=$(await "STANDIN again set" 1 10); ms=$(echo "$line" | field after_ms)
 verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a set not shown goes again as a new one after $ms ms"
-# a move of a block sends six faces; the last one dropped has none behind it, whose `shown` would pass over it
-sleep 3; w drop far 5; run "tp @s ~1 ~ ~"; line=$(await "STANDIN dropped far" 1 25); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
+# after a move the face in view goes at once, the five others once the eye stands: the last of those has none behind it, whose `shown` would pass over it
+home; sleep 3; run "tp @s ~1 ~ ~"; sleep 0.5; w drop far 4; line=$(await "STANDIN dropped far" 1 25); line=$(await "STANDIN again far" 1 10); ms=$(echo "$line" | field after_ms)
 verdict "$([ "${ms:-0}" -ge 1900 ] && [ "${ms:-9999}" -le 2800 ] && echo 1)" "a face not shown is given up and goes again after $ms ms"
 w look 0,0; sleep 3
 # bytes a second by type, standing and walking
