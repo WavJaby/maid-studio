@@ -28,6 +28,8 @@ pub mod draw;
 pub mod report;
 pub mod ring;
 pub mod ring_sweep;
+/// W2m: water and glass against the sky picture.
+pub mod water;
 
 impl faces::Paint for scene::Scene {
     fn light(&self, cell: u32) -> u8 {

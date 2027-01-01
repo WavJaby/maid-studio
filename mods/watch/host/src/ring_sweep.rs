@@ -545,7 +545,7 @@ pub fn colour(dir: &str) {
 
 const TEXT: u8 = 2;
 
-fn records_of(path: &str) -> Vec<(u32, u8, Vec<u8>)> {
+pub(crate) fn records_of(path: &str) -> Vec<(u32, u8, Vec<u8>)> {
     let data = std::fs::read(path).expect("recording");
     assert_eq!(&data[..4], b"VXR1");
     let (mut at, mut out) = (4, Vec::new());
@@ -559,7 +559,7 @@ fn records_of(path: &str) -> Vec<(u32, u8, Vec<u8>)> {
     out
 }
 
-fn write_rec(path: &str, list: &[(u32, u8, Vec<u8>)]) {
+pub(crate) fn write_rec(path: &str, list: &[(u32, u8, Vec<u8>)]) {
     let mut out = b"VXR1".to_vec();
     for (ms, kind, body) in list {
         out.extend_from_slice(&ms.to_le_bytes());
@@ -570,7 +570,7 @@ fn write_rec(path: &str, list: &[(u32, u8, Vec<u8>)]) {
     std::fs::write(path, out).expect("write");
 }
 
-fn eye_of(body: &[u8], at: usize) -> [f64; 3] {
+pub(crate) fn eye_of(body: &[u8], at: usize) -> [f64; 3] {
     let one = |i: usize| f64::from(i32::from_le_bytes(body[at + i..at + i + 4].try_into().expect("block"))) + f64::from(u16::from_le_bytes(body[at + i + 4..at + i + 6].try_into().expect("fraction"))) / 65536.0;
     [one(0), one(12), one(6)]
 }

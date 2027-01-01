@@ -1,11 +1,11 @@
 //! `w2h walk BOX.scene POSES.tsv` and `w2h river BOX.scene [GLASS.scene]`: the leaf rule of the mod (`faces::Leaves`) over one dump of the world, and the
-//! water-to-see-through candidate beside it (gate/w2h.sh). `w2h ring walk|places`, `colour`, `rec`, `river-rec`: W2i (gate/w2i.sh, ring_sweep.rs). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
+//! water-to-see-through candidate beside it (gate/w2h.sh). `w2h ring walk|places`, `colour`, `rec`, `river-rec`: W2i (gate/w2i.sh, ring_sweep.rs). `mark`, `behind`, `near`: W2m (gate/w2m.sh, water.rs). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
 //! per set. The finder runs one set at a time, on its own 3 threads; times are this PC's and mean something only while no game runs.
 use std::collections::HashMap;
 use std::time::Instant;
 use watch_host::candidates::{flips, leaf_states, missing, part};
 use watch_host::report::{Tally, World, timed};
-use watch_host::ring_sweep;
+use watch_host::{ring_sweep, water};
 use watch_host::faces::{self, Holed, LEAF_RADII, LIMIT, Leaves, SPARE, Seen, exposed, merge, origin, within};
 use watch_host::scene::{Pose, Scene};
 
@@ -273,6 +273,10 @@ fn main() {
         ("colour", _) => return ring_sweep::colour(arg(1)),
         ("rec", _) => return ring_sweep::rec(arg(1), arg(2), arg(3)),
         ("river-rec", _) => return ring_sweep::river(arg(1), arg(2)),
+        // W2m (water.rs)
+        ("mark", _) => return water::mark(arg(1), arg(2), arg(3)),
+        ("behind", _) => return water::behind(arg(1), arg(2), arg(3), args.get(4).map_or(1, |v| v.parse().expect("every"))),
+        ("near", _) => return water::near(arg(1), arg(2), arg(3), arg(4)),
         _ => {}
     }
     let w = World::read(&args[1]);
