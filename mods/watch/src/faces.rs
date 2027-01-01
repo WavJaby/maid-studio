@@ -205,11 +205,17 @@ impl<'a> Space<'a> {
         let above = [p[0], p[1] + 1, p[2]];
         let Some((fluid, top)) = self.surface(p, above).filter(|(f, _)| Some(*f) != self.inside) else { return };
         for side in 0..6 {
-            let same = next(side).1.and_then(|m| m.fluid).is_some_and(|(f, _)| f == fluid);
-            let face = self.shapes.fluid_face(fluid, side, top);
-            if !same && !(face.flush && hidden(side)) {
-                f(face, false);
+            let n = normal(side);
+            let beside = |up: i32| [p[0] + n[0], p[1] + n[1] + up, p[2] + n[2]];
+            let mut face = self.shapes.fluid_face(fluid, side, top);
+            // beside a lower surface of the same fluid the step between the two stays open
+            match self.surface(beside(0), beside(1)).filter(|&(f, _)| f == fluid) {
+                Some((_, low)) if side < 2 || low >= top => continue,
+                Some((_, low)) => face.rect[1] = low,
+                None if face.flush && hidden(side) => continue,
+                None => {}
             }
+            f(face, false);
         }
     }
 
