@@ -13,6 +13,7 @@ mod camera;
 pub mod faces;
 mod input;
 mod jpeg;
+mod lead;
 mod link;
 mod local;
 #[cfg(watch_probe)]
@@ -64,7 +65,9 @@ impl Hooks for HorizonWatch {
         let faces = SettingSpec::range(link::FACES, "Faces per set", 300.0, limit, 100.0, limit).tooltip("A lower number draws faster on the watch and shows less far.");
         let quality = SettingSpec::range(link::QUALITY, "Sky picture quality", 50.0, 95.0, 5.0, f64::from(link::QUALITY_DEFAULT)).tooltip("JPEG quality of the far pictures on the watch.");
         let rate = SettingSpec::range(link::CUBE_RATE, "Sky faces a second", 1.0, 10.0, 1.0, f64::from(session::FACES_A_SECOND)).tooltip("Far pictures sent to the watch each second at most, while walking.");
-        for setting in [permission, solid, faces, quality, rate] {
+        let auto = SettingSpec::toggle(link::LEAD_AUTO, "Sky picture ahead: automatic", true).tooltip("While walking, the far pictures are drawn from where you will be when they show on the watch, by the delay measured.");
+        let lead = SettingSpec::range(link::LEAD, "Sky picture ahead (seconds)", 0.0, 1.0, 0.05, lead::LEAD).tooltip("Used while automatic is off. 0 turns it off.");
+        for setting in [permission, solid, faces, quality, rate, auto, lead] {
             if let Err(e) = registrar.register_setting(setting) {
                 say!("setting: {e}");
             }

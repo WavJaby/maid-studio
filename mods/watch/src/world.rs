@@ -96,6 +96,11 @@ pub fn loaded(chunk: [i32; 2]) {
     }
 }
 
+/// The blocks around the player as last read, and their shapes.
+pub fn blocks() -> Option<(Arc<Region>, Arc<Shapes>)> {
+    world().as_ref().map(|w| (Arc::clone(&w.region), Arc::clone(&w.shapes)))
+}
+
 fn pose(host: &dyn ClientHost) -> Option<Pose> {
     let eye = host.local_player()?.entity().eye_position(host)?;
     let [yaw, pitch] = host.local_rotation()?;

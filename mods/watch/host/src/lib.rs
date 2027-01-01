@@ -3,6 +3,8 @@
 pub mod faces;
 #[path = "../../src/jpeg.rs"]
 pub mod jpeg;
+#[path = "../../src/lead.rs"]
+pub mod lead;
 #[path = "../../src/local.rs"]
 pub mod local;
 #[path = "../../src/png.rs"]
