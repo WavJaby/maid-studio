@@ -6,7 +6,7 @@ use crate::route::{Access, Dial, Event, News, Relay, Route, Sent, Socket};
 use crate::session::{Act, Session};
 use crate::set::Set;
 use crate::textures::Palette;
-use crate::wire::{Look, Phase, Pose};
+use crate::wire::{CUBE, Look, Phase, Pose};
 use mod_api::{ClientHost, CrosshairTarget, WebSocketError, WebSocketEvent, WebSocketMessage, WebSocketTicket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -17,6 +17,10 @@ pub const MOD: &str = "horizon_watch";
 /// Settings: the permission, and the faces above which leaves turn solid.
 pub const REMOTE: &str = "remote";
 pub const SOLID: &str = "solid_leaves";
+/// The faces a set has at most, and the quality of the cube's JPEG files.
+pub const FACES: &str = "faces";
+pub const QUALITY: &str = "jpeg_quality";
+pub const QUALITY_DEFAULT: u8 = 85;
 pub const KEY: &str = "end_remote";
 
 /// `config/horizon_watch/`: `link.txt` with address and key, `refused` = the stamp of the access file whose key was refused.
@@ -25,6 +29,8 @@ static EVENTS: Mutex<Vec<(u64, Event)>> = Mutex::new(Vec::new());
 static LINK: Mutex<Option<Link>> = Mutex::new(None);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static LEAVES: AtomicUsize = AtomicUsize::new(crate::faces::LIMIT);
+static ALL: AtomicUsize = AtomicUsize::new(crate::faces::LIMIT);
+static JPEG: AtomicUsize = AtomicUsize::new(QUALITY_DEFAULT as usize);
 
 /// Changes with the file. Not made of its content: the key stays in one place.
 type Stamp = String;
@@ -147,12 +153,23 @@ pub fn session() -> Option<u32> {
 pub fn put_set(session: u32, palette: &Palette, set: &Set) {
     with(|l| l.session.put_set(session, palette, set));
 }
-pub fn put_far(session: u32, look: Look, eye: [f64; 3], pixels: &[u16]) {
-    with(|l| l.session.put_far(session, look, eye, pixels, l.begin.elapsed()));
+pub fn put_cube(session: u32, eye: [f64; 3], faces: [Vec<u8>; CUBE]) {
+    with(|l| l.session.put_cube(session, eye, faces, l.begin.elapsed()));
 }
-/// Faces above which leaves turn solid.
-pub fn solid() -> usize {
-    LEAVES.load(Relaxed)
+#[cfg(watch_probe)]
+pub fn plain_order(plain: bool) {
+    with(|l| l.session.plain_order = plain);
+}
+#[cfg(watch_probe)]
+pub fn no_refresh(off: bool) {
+    with(|l| l.session.no_refresh = off);
+}
+/// Faces above which leaves turn solid, and the faces of a set at most.
+pub fn limit() -> crate::faces::Limit {
+    crate::faces::Limit { solid: LEAVES.load(Relaxed), all: ALL.load(Relaxed).min(crate::faces::LIMIT) }
+}
+pub fn quality() -> u8 {
+    JPEG.load(Relaxed) as u8
 }
 
 /// The access file as it is now, if there is one.
@@ -173,8 +190,10 @@ pub fn before(host: &mut dyn ClientHost) {
         host.set_setting(MOD, REMOTE, "false");
         on = false;
     }
-    if let Some(solid) = host.setting_f64(SOLID) {
-        LEAVES.store(solid as usize, Relaxed);
+    for (id, to) in [(SOLID, &LEAVES), (FACES, &ALL), (QUALITY, &JPEG)] {
+        if let Some(value) = host.setting_f64(id) {
+            to.store(value as usize, Relaxed);
+        }
     }
     let playing = host.local_player().is_some();
     with(|l| {
@@ -214,6 +233,9 @@ pub fn before(host: &mut dyn ClientHost) {
         l.session.tick(now);
         for act in l.session.acts() {
             l.act(host, act);
+        }
+        for line in l.session.reports.drain(..) {
+            say!("{line}");
         }
         RUNNING.store(l.session.id().is_some(), Relaxed);
         // a screen takes the keys: nothing may still be held when it closes
@@ -331,7 +353,7 @@ pub fn after(host: &mut dyn ClientHost) {
     }
     let Some(entity) = host.local_player().map(|p| p.entity()) else { return };
     let (Some(eye), Some(look)) = (entity.eye_position(host), host.local_rotation()) else { return };
-    let far = with(|l| {
+    let cube = with(|l| {
         let now = l.begin.elapsed();
         l.tick += 1;
         // a teleport, a mount, a respawn, the mouse at the PC: the watch follows
@@ -352,10 +374,10 @@ pub fn after(host: &mut dyn ClientHost) {
             let session = &mut l.session;
             on_socket(host, route.local(), &mut l.local, |socket| session.send(now, |message| route.send(socket, message)));
         }
-        l.session.id().filter(|_| l.session.wants_far(look, eye, now))
+        l.session.id().filter(|_| l.session.wants_cube(eye, now))
     });
-    if let Some(session) = far {
-        crate::camera::far_next(session);
+    if let Some(session) = cube {
+        crate::camera::cube_next(session);
     }
 }
 

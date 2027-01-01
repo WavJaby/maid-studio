@@ -1,14 +1,17 @@
 //! The mod side of the camera: pose, readback ring bookkeeping, saving a picture on request (the proof; nothing is encoded otherwise).
 #[cfg(watch_probe)]
 use crate::stats;
+use crate::wire::{CUBE, FACE_SIDE};
 use std::any::Any;
 use std::sync::Mutex;
 #[cfg(watch_probe)]
 use std::time::Instant;
 
 pub const VIEW_ID: u64 = 0x77617463;
-/// Readbacks under way at most; a frame finding none free is skipped, never waited for.
-const RING: usize = 3;
+/// Readbacks under way at most; a frame finding none free is skipped, never waited for. One a face of the cube.
+const RING: usize = CUBE;
+/// Game yaw and pitch of the cube's faces, in the wire's order; the wire's yaw is the game's + 90.
+const FACES: [[f32; 2]; CUBE] = [[-90.0, 0.0], [0.0, 0.0], [90.0, 0.0], [180.0, 0.0], [-90.0, -90.0], [-90.0, 90.0]];
 
 /// When a picture was drawn.
 #[derive(Clone, Copy)]
@@ -17,16 +20,14 @@ pub struct Shot {
     at: Instant,
     #[cfg(watch_probe)]
     frame: u64,
-    /// A far picture for this session, seen from here.
-    far: Option<(u32, [f32; 2], [f64; 3])>,
+    /// A face of the cube of this number.
+    face: Option<(u32, usize)>,
 }
 
 type Once = Box<dyn FnOnce() + Send>;
 
 struct Camera {
     on: bool,
-    /// The far pictures (336 x 336, 88.9 degrees) instead of the watch's own (240 x 240, 70).
-    wide: bool,
     pose: Option<([f64; 3], f32, f32)>,
     #[cfg(watch_probe)]
     frame: u64,
@@ -37,14 +38,29 @@ struct Camera {
     format: String,
     #[cfg(watch_probe)]
     save: Option<String>,
-    /// A far picture asked for and not begun; and whether one is on its way.
-    far: Option<u32>,
-    far_out: bool,
+    /// A face was asked of this frame: the frame's time counts as one of a round.
+    #[cfg(watch_probe)]
+    drew: bool,
+    cube: Option<Capture>,
+    /// Number of the last cube asked for: a picture of an abandoned one finds no other to join.
+    cubes: u32,
+}
+
+/// Six views from one eye point, one a frame, then encoded away from the game.
+struct Capture {
+    number: u32,
+    session: u32,
+    eye: [f64; 3],
+    /// Faces whose view was drawn, and the one asked of this frame.
+    begun: usize,
+    asked: bool,
+    /// Faces whose picture came.
+    read: usize,
+    jpeg: [Vec<u8>; CUBE],
 }
 
 static CAMERA: Mutex<Camera> = Mutex::new(Camera {
     on: false,
-    wide: false,
     pose: None,
     #[cfg(watch_probe)]
     frame: 0,
@@ -55,8 +71,10 @@ static CAMERA: Mutex<Camera> = Mutex::new(Camera {
     format: String::new(),
     #[cfg(watch_probe)]
     save: None,
-    far: None,
-    far_out: false,
+    #[cfg(watch_probe)]
+    drew: false,
+    cube: None,
+    cubes: 0,
 });
 
 fn camera() -> std::sync::MutexGuard<'static, Camera> {
@@ -64,9 +82,8 @@ fn camera() -> std::sync::MutexGuard<'static, Camera> {
 }
 
 #[cfg(watch_probe)]
-pub fn switch(on: bool, wide: bool) {
-    let mut c = camera();
-    (c.on, c.wide) = (on, wide);
+pub fn switch(on: bool) {
+    camera().on = on;
 }
 
 pub fn pose(pose: Option<([f64; 3], f32, f32)>) {
@@ -78,18 +95,34 @@ pub fn save_next(path: String) {
     camera().save = Some(path);
 }
 
-/// One far picture for the session at the next frame, unless one is under way.
-pub fn far_next(session: u32) {
+/// A cube for the session from where the eye is at the next frame, unless one is under way for it.
+pub fn cube_next(session: u32) {
     let mut c = camera();
-    if !c.far_out {
-        (c.far, c.far_out) = (Some(session), true);
+    let Some((eye, ..)) = c.pose else { return };
+    if c.cube.as_ref().is_none_or(|cube| cube.session != session) {
+        c.cubes += 1;
+        c.cube = Some(Capture { number: c.cubes, session, eye, begun: 0, asked: false, read: 0, jpeg: Default::default() });
     }
 }
 
 pub fn view_request() -> Option<([f64; 3], f32, f32, f32, u32)> {
-    let c = camera();
-    let (fov, side) = if c.wide || c.far.is_some() { (88.9, 336) } else { (70.0, 240) };
-    c.pose.filter(|_| c.on || c.far.is_some()).map(|(eye, yaw, pitch)| (eye, yaw, pitch, fov, side))
+    let mut c = camera();
+    if let Some(cube) = c.cube.as_mut().filter(|cube| cube.begun < CUBE) {
+        cube.asked = true;
+        let (eye, [yaw, pitch]) = (cube.eye, FACES[cube.begun]);
+        #[cfg(watch_probe)]
+        {
+            c.drew = true;
+        }
+        return Some((eye, yaw, pitch, 90.0, FACE_SIDE as u32));
+    }
+    c.pose.filter(|_| c.on).map(|(eye, yaw, pitch)| (eye, yaw, pitch, 70.0, 240))
+}
+
+/// Whether the frame now ending drew a face of a cube.
+#[cfg(watch_probe)]
+pub fn drew_face() -> bool {
+    std::mem::take(&mut camera().drew)
 }
 
 pub fn begin_shot() -> Option<Shot> {
@@ -100,22 +133,25 @@ pub fn begin_shot() -> Option<Shot> {
         return None;
     }
     c.in_flight += 1;
-    let pose = c.pose;
-    let far = c.far.take().zip(pose).map(|(session, (eye, yaw, pitch))| (session, [yaw, pitch], eye));
+    let face = c.cube.as_mut().filter(|cube| std::mem::take(&mut cube.asked)).map(|cube| {
+        cube.begun += 1;
+        (cube.number, cube.begun - 1)
+    });
     Some(Shot {
         #[cfg(watch_probe)]
         at: Instant::now(),
         #[cfg(watch_probe)]
         frame: c.frame,
-        far,
+        face,
     })
 }
 
 pub fn end_shot(buffer: Box<dyn Any + Send>) {
     let mut c = camera();
     c.in_flight -= 1;
-    if c.in_flight == 0 && c.far.is_none() {
-        c.far_out = false;
+    // every view drawn, nothing on its way and a face missing: a readback failed, start over at the next request
+    if c.in_flight == 0 && c.cube.as_ref().is_some_and(|cube| cube.begun == CUBE && cube.read < CUBE) {
+        c.cube = None;
     }
     c.free.push(buffer);
 }
@@ -172,18 +208,38 @@ struct Picture {
 }
 
 pub fn arrived(shot: Shot, data: Vec<u8>, size: [u32; 2], stride: u32, kind: u8) {
-    if let Some((session, look, eye)) = shot.far {
-        let picture = Picture { data, size, stride, kind };
-        std::thread::spawn(move || {
-            let mut rgb = Vec::new();
-            to_rgb(&picture, &mut rgb);
-            let pixels: Vec<u16> = rgb.chunks_exact(3).map(|p| u16::from(p[0] >> 3) << 11 | u16::from(p[1] >> 2) << 5 | u16::from(p[2] >> 3)).collect();
-            crate::link::put_far(session, look, eye, &pixels);
-        });
+    let picture = Picture { data, size, stride, kind };
+    let Some((number, face)) = shot.face else {
+        #[cfg(watch_probe)]
+        proof(shot, picture);
         return;
+    };
+    let quality = crate::link::quality();
+    match camera().cube.as_mut().filter(|cube| cube.number == number) {
+        Some(cube) => cube.read += 1,
+        None => return,
     }
+    std::thread::spawn(move || encode(number, face, &picture, quality));
+}
+
+/// The last face of a cube to be encoded hands all six on.
+fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
     #[cfg(watch_probe)]
-    proof(shot, Picture { data, size, stride, kind });
+    let start = Instant::now();
+    let mut rgb = Vec::new();
+    to_rgb(picture, &mut rgb);
+    let jpeg = crate::jpeg::encode(&rgb, picture.size[0] as u16, quality);
+    #[cfg(watch_probe)]
+    say!("CUBE face={face} bytes={} encode_ms={:.2}", jpeg.len(), start.elapsed().as_secs_f64() * 1000.0);
+    let whole = {
+        let mut c = camera();
+        let Some(cube) = c.cube.as_mut().filter(|cube| cube.number == number) else { return };
+        cube.jpeg[face] = jpeg;
+        if cube.jpeg.iter().all(|j| !j.is_empty()) { c.cube.take() } else { None }
+    };
+    if let Some(cube) = whole {
+        crate::link::put_cube(cube.session, cube.eye, cube.jpeg);
+    }
 }
 
 #[cfg(watch_probe)]

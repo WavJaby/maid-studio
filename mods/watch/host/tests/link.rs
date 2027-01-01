@@ -5,7 +5,7 @@ use watch_host::route::{ANSWER, Access, Dial, Event, FIRST, News, Relay, Route, 
 use watch_host::session::{Act, RATE, Session, WINDOW};
 use watch_host::set::{Set, Times};
 use watch_host::textures::{Assigned, Palette};
-use watch_host::wire::{self, FromWatch, Input, Phase, Pose, decode, watch};
+use watch_host::wire::{self, CUBE, FromWatch, Input, Phase, Pose, decode, watch};
 
 fn ms(v: u64) -> Duration {
     Duration::from_millis(v)
@@ -318,72 +318,170 @@ fn silence_releases_then_stops_and_late_input_is_a_hello() {
     assert_eq!(b.session.id(), None);
 }
 
-#[test]
-fn a_far_picture_goes_in_whole_rows_and_waits_its_turn() {
-    let mut b = Bench::new();
-    let look = [0.0, 0.0];
-    assert!(!b.session.wants_far(look, [0.0; 3], ms(0)), "the first set goes first");
-    b.session.put_set(42, &palette(), &set(0, 1));
-    b.tick();
-    assert!(b.session.wants_far(look, [0.0; 3], ms(50)));
-    let mut seed = 1u32;
-    // noise, and a third of one colour: runs longer than a token holds
-    let pixels: Vec<u16> = (0..336 * 336u32).map(|i| if i % 3 == 0 && i < 75_000 { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345); (seed >> 16) as u16 } else { 0x1234 }).collect();
-    b.session.put_far(42, look, [0.0; 3], &pixels, ms(50));
-    let (mut rows, mut out) = (0u16, Vec::new());
-    while rows < 336 {
-        b.now += 50;
-        assert!(b.now < 5000);
-        b.session.receive(&watch::input(&input(1, b.got)), ms(b.now));
+/// Six files, each of its own byte, the first longer than two pieces.
+fn jpegs(round: u8) -> [Vec<u8>; CUBE] {
+    std::array::from_fn(|f| vec![round.wrapping_mul(7).wrapping_add(f as u8); if f == 0 { 20_000 } else { 100 + f }])
+}
+
+/// The watch's cube behind a Bench: takes the faces that leave and answers, but for the answers `lose` says to lose.
+struct Watch {
+    cube: watch::Cube,
+    set: u32,
+    far: u32,
+    /// Round and face of every face taken, in order; and what was stored of it.
+    taken: Vec<(u8, u8, Option<Vec<u8>>)>,
+    lose: Vec<usize>,
+}
+
+impl Watch {
+    fn tick(&mut self, b: &mut Bench) {
+        b.session.receive(&watch::input(&Input { look: [-90.0, 0.0], ..input(1, b.got) }), ms(b.now));
+        b.session.tick(ms(b.now));
+        let mut messages = Vec::new();
         let mut got = b.got;
         b.session.send(ms(b.now), |m| {
-            got += m.len() as u32;
-            let u16_at = |at: usize| u16::from_le_bytes([m[at], m[at + 1]]);
-            if m[32] == wire::FAR {
-                assert_eq!(u16_at(41), rows);
-                rows += u16_at(43);
-                out.extend(unpack(&m[45..], usize::from(u16_at(43)) * 336));
-            }
+            got = if m[32] == wire::WORLD { 0 } else { got } + m.len() as u32;
+            messages.push(m.to_vec());
             true
         });
         b.got = got;
-    }
-    assert_eq!(out, pixels);
-    let there = [9.0, 0.0, 0.0];
-    assert!(!b.session.wants_far(look, there, ms(9000)), "not shown yet");
-    b.session.receive(&watch::shown(42, 1, 1, 9), ms(b.now));
-    assert!(b.session.wants_far(look, there, ms(9000)));
-    assert!(!b.session.wants_far(look, there, ms(2049)));
-    assert!(!b.session.wants_far([14.0, 0.0], [7.0, 0.0, 0.0], ms(9000)));
-    assert!(b.session.wants_far([0.0, 15.1], [0.0; 3], ms(9000)));
-}
-
-/// A decoder by the format's table, not by the encoder.
-fn unpack(data: &[u8], count: usize) -> Vec<u16> {
-    let (mut known, mut last, mut out, mut at) = ([0u16; 64], 0u16, Vec::new(), 0);
-    while at < data.len() {
-        let c = data[at];
-        at += 1;
-        let mut n = 1;
-        match c {
-            0..=0x3f => last = known[usize::from(c)],
-            0x80..=0xfe => n = usize::from(c) - 0x7f,
-            _ => {
-                last = if c == 0xff {
-                    at += 2;
-                    u16::from_be_bytes([data[at - 2], data[at - 1]])
-                } else {
-                    let c = u16::from(c);
-                    ((last >> 11) + (c >> 4 & 3) - 2) << 11 | ((last >> 5 & 63) + (c >> 2 & 3) - 2) << 5 | ((last & 31) + (c & 3) - 2)
-                };
-                let (r, g, b) = (last >> 11, last >> 5 & 63, last & 31);
-                known[usize::from((3 * r + 5 * g + 7 * b) % 64)] = last;
+        for m in messages {
+            if m[32] == wire::FACES {
+                self.set = u32::from_le_bytes(m[33..37].try_into().unwrap());
+                b.session.receive(&watch::shown(42, self.set, self.far, 30), ms(b.now));
+            }
+            if m[32] == wire::FAR
+                && let Some(face) = self.cube.take(&m).unwrap()
+            {
+                self.taken.push((face.round, face.face, face.jpeg));
+                if !self.lose.contains(&(self.taken.len() - 1)) {
+                    self.far = face.id;
+                    b.session.receive(&watch::shown(42, self.set, self.far, 30), ms(b.now));
+                }
             }
         }
-        out.extend(std::iter::repeat_n(last, n));
+        b.now += 50;
     }
-    assert_eq!(out.len(), count);
-    out
+}
+
+fn cubed() -> (Bench, Watch) {
+    let mut b = Bench::new();
+    assert!(!b.session.wants_cube([0.0; 3], ms(0)), "the first set goes first");
+    b.session.put_set(42, &palette(), &set(0, 1));
+    (b, Watch { cube: watch::Cube::default(), set: 0, far: 0, taken: Vec::new(), lose: Vec::new() })
+}
+
+/// Runs until the watch took `faces` of them.
+fn until(b: &mut Bench, w: &mut Watch, faces: usize) {
+    let end = b.now + 60_000;
+    while w.taken.len() < faces {
+        w.tick(b);
+        assert!(b.now < end, "{}", w.taken.len());
+    }
+}
+
+#[test]
+fn a_cube_goes_face_by_face_in_the_order_of_the_look() {
+    let (mut b, mut w) = cubed();
+    w.tick(&mut b);
+    assert!(b.session.wants_cube([0.0; 3], ms(b.now)));
+    b.session.put_cube(42, [0.0; 3], jpegs(0), ms(b.now));
+    assert!(!b.session.wants_cube([9.0, 0.0, 0.0], ms(b.now + 20_000)), "a round under way is finished first");
+    until(&mut b, &mut w, 6);
+    // game yaw -90 is wire yaw 0: front, right, left, up, back, down
+    assert_eq!(w.taken.iter().map(|t| t.1).collect::<Vec<_>>(), [0, 1, 3, 4, 2, 5]);
+    for (round, face, jpeg) in &w.taken {
+        assert_eq!((*round, jpeg.as_ref()), (0, Some(&jpegs(0)[usize::from(*face)])));
+    }
+    assert_eq!((w.cube.rounds, w.cube.whole), (1, Some(0)));
+}
+
+#[test]
+fn the_order_follows_the_view() {
+    use watch_host::session::order;
+    // wire yaw 90 (game 0) in front
+    assert_eq!(order([0.0, 0.0]), [1, 2, 0, 4, 3, 5]);
+    assert_eq!(order([90.0, 30.0]), [2, 3, 1, 4, 0, 5]);
+    assert_eq!(order([180.0, -60.0]), [4, 3, 0, 2, 1, 5]);
+}
+
+#[test]
+fn a_lost_shown_of_the_last_face_leaves_the_next_round_whole() {
+    let (mut b, mut w) = cubed();
+    w.tick(&mut b);
+    b.session.put_cube(42, [0.0; 3], jpegs(0), ms(b.now));
+    w.lose = vec![5];
+    until(&mut b, &mut w, 7);
+    // the same face again, of the same round, not stored
+    assert_eq!((w.taken[6].0, w.taken[6].1, &w.taken[6].2), (0, w.taken[5].1, &None));
+    assert!(b.session.wants_cube([8.0, 0.0, 0.0], ms(b.now)));
+    b.session.put_cube(42, [8.0, 0.0, 0.0], jpegs(1), ms(b.now));
+    until(&mut b, &mut w, 13);
+    for (round, face, jpeg) in &w.taken[7..] {
+        assert_eq!((*round, jpeg.as_ref()), (1, Some(&jpegs(1)[usize::from(*face)])));
+    }
+    assert_eq!((w.cube.rounds, w.cube.dropped, w.cube.whole), (2, 0, Some(1)));
+}
+
+#[test]
+fn a_lost_shown_in_the_middle_sends_the_face_again_as_a_new_one() {
+    let (mut b, mut w) = cubed();
+    w.tick(&mut b);
+    b.session.put_cube(42, [0.0; 3], jpegs(0), ms(b.now));
+    w.lose = vec![0];
+    let start = b.now;
+    until(&mut b, &mut w, 2);
+    assert_eq!((w.taken[0].1, w.taken[1].1), (0, 0));
+    assert!((start + 2000..start + 2600).contains(&b.now), "{}", b.now - start);
+    until(&mut b, &mut w, 7);
+    assert_eq!((w.cube.rounds, w.cube.dropped), (1, 0));
+}
+
+#[test]
+fn the_round_number_wraps() {
+    let (mut b, mut w) = cubed();
+    w.tick(&mut b);
+    for n in 0..258u32 {
+        let eye = [f64::from(n) * 9.0, 0.0, 0.0];
+        assert!(b.session.wants_cube(eye, ms(b.now)), "{n}");
+        b.session.put_cube(42, eye, jpegs(n as u8), ms(b.now));
+        until(&mut b, &mut w, (n as usize + 1) * 6);
+        assert_eq!((w.cube.rounds, w.cube.dropped, w.cube.whole), (n + 1, 0, Some(n as u8)));
+    }
+}
+
+#[test]
+fn a_new_round_is_due_by_distance_or_age_never_by_a_turn() {
+    let (mut b, mut w) = cubed();
+    w.tick(&mut b);
+    let taken = b.now;
+    b.session.put_cube(42, [1.0, 64.0, 1.0], jpegs(0), ms(taken));
+    until(&mut b, &mut w, 6);
+    let due = |b: &Bench, eye: [f64; 3], at: u64| b.session.wants_cube(eye, ms(at));
+    assert!(!due(&b, [8.9, 64.0, 1.0], taken + 14_999));
+    assert!(due(&b, [9.0, 64.0, 1.0], b.now));
+    assert!(due(&b, [1.0, 64.0, 1.0], taken + 15_000));
+    // the watch turning, or the game turning it, starts nothing
+    b.session.turn([135.0, -40.0]);
+    w.tick(&mut b);
+    assert!(!due(&b, [1.0, 64.0, 1.0], b.now));
+    // nor does a quiet session
+    b.session.tick(ms(b.now + 600));
+    assert!(!due(&b, [50.0, 64.0, 1.0], b.now + 20_000));
+    b.session.disconnected();
+    assert!(!due(&b, [50.0, 64.0, 1.0], b.now + 20_000));
+    let report = b.session.reports.pop().unwrap();
+    assert!(report.starts_with("SESSION sets=1 faces=1/1/1 solid_sets=0 bytes world=4133 ") && report.contains("rounds=1 "), "{report}");
+}
+
+#[test]
+fn a_face_above_the_watchs_limit_gets_a_lower_quality() {
+    let mut seed = 1u32;
+    let noise: Vec<u8> = (0..344 * 344 * 3).map(|_| { seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345); (seed >> 16) as u8 }).collect();
+    let jpeg = watch_host::jpeg::encode(&noise, 344, 95);
+    assert!(jpeg.len() <= wire::FACE_MAX && jpeg.starts_with(&[0xff, 0xd8]) && jpeg.ends_with(&[0xff, 0xd9]), "{}", jpeg.len());
+    // baseline, no restart markers
+    assert!(jpeg.windows(2).any(|w| w == [0xff, 0xc0]) && !jpeg.windows(2).any(|w| w == [0xff, 0xdd]));
 }
 
 /// A socket that notes what is asked of it.
@@ -547,28 +645,4 @@ fn a_set_the_watch_counted_and_did_not_show_goes_again_as_a_new_one() {
     assert!(b.session.wants_set());
     (0..60).for_each(|_| b.tick());
     assert_eq!(b.kinds().len(), 4, "a shown set is not sent again");
-}
-
-#[test]
-fn a_far_picture_not_shown_is_due_again_and_the_other_id_ends_no_wait() {
-    let mut b = Bench::new();
-    b.session.put_set(42, &palette(), &set(1, 3));
-    (0..3).for_each(|_| b.tick());
-    b.session.receive(&watch::shown(42, 1, 0, 30), ms(b.now));
-    assert!(b.session.wants_far([0.0; 2], [0.0; 3], ms(b.now)));
-    b.session.put_far(42, [0.0; 2], [0.0; 3], &vec![0; wire::FAR_SIDE * wire::FAR_SIDE], ms(b.now));
-    b.session.put_set(42, &palette(), &set(0, 3));
-    (0..10).for_each(|_| b.tick());
-    let start = b.now;
-    // the set's swap repeats far 0: the far picture is still awaited
-    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
-    assert!(b.session.wants_set() && !b.session.wants_far([90.0, 0.0], [0.0; 3], ms(b.now + 3000)));
-    // and the set's id repeated is no new set
-    b.session.receive(&watch::shown(42, 2, 0, 30), ms(b.now));
-    assert!(b.session.wants_set());
-    while !b.session.wants_far([0.0; 2], [0.0; 3], ms(b.now)) {
-        b.tick();
-        assert!(b.now < start + 2500, "a dropped far picture stays awaited");
-    }
-    assert!(b.now + 500 >= start + 2000);
 }

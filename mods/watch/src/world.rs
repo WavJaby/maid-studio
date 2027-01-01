@@ -31,8 +31,8 @@ pub fn quads(quads: Vec<(Quad, SpriteRef)>) {
 
 enum Work {
     Find(View),
-    /// For a session (0: none), with leaves solid above so many faces.
-    Finish(Box<View>, Found, Paints, u32, usize),
+    /// For a session (0: none), cut at these limits.
+    Finish(Box<View>, Found, Paints, u32, Limit),
 }
 enum Answer {
     Found(Box<View>, Found),
@@ -408,13 +408,13 @@ fn work(work: &Receiver<Work>, answers: &Sender<Answer>) {
                 let found = set::find(&view);
                 Answer::Found(Box::new(view), found)
             }
-            Work::Finish(view, found, paints, session, solid) => {
+            Work::Finish(view, found, paints, session, limit) => {
                 // a new session's watch holds no texture
                 if session != last {
                     (slots, last) = (Slots::default(), session);
                 }
                 let palette = palette.get_or_insert_with(|| Arc::new(set::palette(&view.shapes, &view.sprites, &some(paints.tints.values().copied()))));
-                let set = set::finish(&view, found, &paints, palette, &mut slots, Limit { solid, all: faces::LIMIT });
+                let set = set::finish(&view, found, &paints, palette, &mut slots, limit);
                 Answer::Done(set, session, Arc::clone(palette))
             }
         };
@@ -454,7 +454,7 @@ pub fn frame(host: &dyn ClientHost) {
                 w.count.answers.push(ms(start));
             }
             if let Some((jobs, _)) = &w.thread {
-                let _ = jobs.send(Work::Finish(view, found, paints, w.session, link::solid()));
+                let _ = jobs.send(Work::Finish(view, found, paints, w.session, link::limit()));
             }
         }
         Ok(Answer::Done(set, of, palette)) => {

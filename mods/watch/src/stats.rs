@@ -9,6 +9,8 @@ struct Window {
     seconds: f64,
     last_frame: Option<Instant>,
     frames: Vec<f64>,
+    /// Those of them that drew a face of the far cube.
+    face_frames: Vec<f64>,
     delay_ms: Vec<f64>,
     delay_frames: Vec<f64>,
     skipped: u32,
@@ -50,11 +52,16 @@ fn spread(v: &mut [f64]) -> String {
 
 /// Once a frame; prints the window's line when it is over.
 pub fn frame() {
+    let drew = crate::camera::drew_face();
     let mut slot = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
     let Some(w) = slot.as_mut() else { return };
     let now = Instant::now();
     if let Some(last) = w.last_frame.replace(now) {
-        w.frames.push((now - last).as_secs_f64() * 1000.0);
+        let ms = (now - last).as_secs_f64() * 1000.0;
+        w.frames.push(ms);
+        if drew {
+            w.face_frames.push(ms);
+        }
     }
     let elapsed = w.started.map_or(0.0, |s| (now - s).as_secs_f64());
     if elapsed < w.seconds {
@@ -63,7 +70,7 @@ pub fn frame() {
     let Some(mut w) = slot.take() else { return };
     let mean = w.frames.iter().sum::<f64>() / w.frames.len().max(1) as f64;
     say!(
-        "RESULT {} frames={} fps={:.1} frame_ms_mean={mean:.3} frame_ms={} pictures_per_s={:.1} delay_ms={} delay_frames={} skipped={}",
+        "RESULT {} frames={} fps={:.1} frame_ms_mean={mean:.3} frame_ms={} pictures_per_s={:.1} delay_ms={} delay_frames={} skipped={} face_frames={} face_frame_ms={}",
         w.label,
         w.frames.len(),
         w.frames.len() as f64 / elapsed,
@@ -72,5 +79,7 @@ pub fn frame() {
         spread(&mut w.delay_ms),
         spread(&mut w.delay_frames),
         w.skipped,
+        w.face_frames.len(),
+        spread(&mut w.face_frames),
     );
 }

@@ -48,9 +48,9 @@ pub struct Standin {
     shown: Option<(u32, u32, u32)>,
     set: u32,
     far: u32,
-    /// Set and far picture to take without a `shown`, once, and when that happened.
+    cube: watch::Cube,
+    /// Set and face to take without a `shown`, once, and when that happened.
     drop: [Option<Option<Instant>>; 2],
-    rows: u32,
     hello_at: Instant,
     first: bool,
     /// Bytes and messages by type since the last `report`.
@@ -83,8 +83,8 @@ impl Standin {
             shown: None,
             set: 0,
             far: 0,
+            cube: watch::Cube::default(),
             drop: [None; 2],
-            rows: 0,
             hello_at: now,
             first: false,
             count: [(0, 0); 8],
@@ -209,7 +209,7 @@ impl Standin {
         (count.0, count.1) = (count.0 + m.len() as u64, count.1 + 1);
         match kind {
             wire::WORLD => {
-                (self.session, self.set, self.far, self.rows, self.shown) = (u32_at(33), 0, 0, 0, None);
+                (self.session, self.set, self.far, self.cube, self.shown) = (u32_at(33), 0, 0, watch::Cube::default(), None);
                 say!("STANDIN world session={}", self.session);
             }
             wire::FACES => {
@@ -222,17 +222,26 @@ impl Standin {
                     let _ = self.record.flush();
                 }
             }
-            wire::FAR => {
-                self.rows += u32::from(m[43]) | u32::from(m[44]) << 8;
-                if self.rows == wire::FAR_SIDE as u32 {
-                    self.rows = 0;
-                    if self.swaps(1, u32_at(33)) {
-                        self.far = u32_at(33);
+            wire::FAR => match self.cube.take(m) {
+                Ok(Some(face)) => {
+                    if self.swaps(1, face.id) {
+                        self.far = face.id;
                         self.shown = Some((self.tick + LAG, self.set, self.far));
                     }
-                    say!("STANDIN far {}", self.far);
+                    say!(
+                        "STANDIN face={} round={} id={} bytes={} stored={} rounds={} dropped={}",
+                        face.face,
+                        face.round,
+                        face.id,
+                        face.jpeg.as_ref().map_or(0, Vec::len),
+                        face.jpeg.is_some(),
+                        self.cube.rounds,
+                        self.cube.dropped
+                    );
                 }
-            }
+                Ok(None) => {}
+                Err(why) => say!("STANDIN bad face piece: {why}"),
+            },
             wire::POSE => {
                 let part = |at: usize| f64::from(u32_at(at) as i32) + f64::from(u16::from_le_bytes([m[at + 4], m[at + 5]])) / 65536.0;
                 self.eye = [part(41), part(53), part(47)];
