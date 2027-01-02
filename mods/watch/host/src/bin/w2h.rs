@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Instant;
 use watch_host::candidates::{flips, leaf_states, missing, part};
 use watch_host::report::{Tally, World, timed};
-use watch_host::{colour, ring_sweep, water};
+use watch_host::{colour, ring_sweep, w2p, water};
 use watch_host::faces::{self, Holed, LEAF_RADII, LIMIT, Leaves, SPARE, Seen, exposed, merge, origin, within};
 use watch_host::scene::{Pose, Scene};
 
@@ -253,6 +253,9 @@ fn main() {
         ("w2d-w2i", _) => return colour::w2i_step1(arg(1)),
         ("w2d-diag", _) => return colour::diag(arg(1), arg(2), arg(3), arg(4)),
         ("w2d-compare", _) => return colour::compare(arg(1), arg(2), arg(3), arg(4)),
+        // W2p (w2p.rs)
+        ("w2p-walk", _) => return w2p::diag_walk(arg(1), arg(2), arg(3)),
+        ("w2p-turn", _) => return w2p::diag_turn(arg(1), args.get(2).map_or(5.0, |s| s.parse().expect("deg"))),
         _ => {}
     }
     let w = World::read(&args[1]);
