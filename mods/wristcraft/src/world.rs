@@ -451,7 +451,7 @@ pub fn leave() {
     *world() = None;
 }
 
-/// Once a frame while a session runs or `live on`: answers the thread and starts the next set when the player moved, turned or a block changed.
+/// Once a frame while a session runs or `live on`: answers the thread and starts the next set when `faces::start` says so.
 pub fn frame(host: &dyn ClientHost) {
     let session = link::session();
     if !LIVE.load(Relaxed) && session.is_none() {
@@ -495,7 +495,7 @@ pub fn frame(host: &dyn ClientHost) {
     // only once the set before is shown; the first of a session at once
     let (session, first) = (session.unwrap_or(0), session.is_some_and(|s| s != w.session));
     let free = session == 0 || link::wants_set() == Some(session);
-    if !w.busy && free && (first || due && (w.dirty || w.from != pose)) {
+    if !w.busy && free && faces::start(first, due, w.dirty, &w.from, &pose) {
         w.session = session;
         (w.busy, w.dirty, w.from, w.began) = (true, false, pose, Some(Instant::now()));
         let view = w.view(host, pose);
