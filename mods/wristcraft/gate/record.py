@@ -247,17 +247,17 @@ def seams(faces):
 
 
 def one_eye(all_):
-    """(eye, jpeg) by face at the newest moment all six faces on the watch were seen from one eye point; None: never."""
+    """(eye, jpeg) by face at the newest moment all six faces on the watch were seen from one eye point, None: never; and every face decoded."""
     watch, six = Watch(), None
     for _, kind, body in all_:
         if watch.take(kind, body) and len(watch.shown) == 6 and all(apart(watch.shown[0][0], watch.shown[f][0]) <= SAME for f in range(6)):
             six = dict(watch.shown)
-    return six
+    return six, watch.decoded
 
 
 def recut(path, out, near):
     """The recapture list (probe `recapture`) of a session's six faces, without a near plane and with it `near` blocks ahead: OUT/list.txt."""
-    six = one_eye(records(path))
+    six, _ = one_eye(records(path))
     if not six:
         return "BAD never six faces of one eye point"
     with open(f"{out}/list.txt", "w", newline="\n") as to:
@@ -277,7 +277,7 @@ def closer(out):
     apart_ = {f: [float(np.abs(load(f"session{f}") - load(f"{name}{f}")).mean()) for name in ("whole", "near")] for f in range(6)}
     # face 5 looks down at the ground the player stands on: the cube always takes it
     cut = sum(near < whole for whole, near in apart_.values())
-    return f"down={int(apart_[5][1] < apart_[5][0])} faces_closer_to_near={cut} apart_whole/near={';'.join(f'{f}:{w:.1f}/{n:.1f}' for f, (w, n) in apart_.items())}"
+    return f"cut down={int(apart_[5][1] < apart_[5][0])} faces_closer_to_near={cut} apart_whole/near={';'.join(f'{f}:{w:.1f}/{n:.1f}' for f, (w, n) in apart_.items())}"
 
 
 def cube(path, out, broken=None):
@@ -287,7 +287,7 @@ def cube(path, out, broken=None):
     from PIL import Image
 
     all_ = list(records(path))
-    six = one_eye(all_)
+    six, decoded = one_eye(all_)
     if not six:
         return "BAD never six faces of one eye point"
     six = {f: jpeg for f, (_, jpeg) in six.items()}
@@ -302,7 +302,7 @@ def cube(path, out, broken=None):
     arrays = {f: np.asarray(i) for f, i in images.items()}
     if broken:
         arrays[1], arrays[3] = arrays[3], arrays[1]
-    sizes = [len(j) for j in watch.decoded]
+    sizes = [len(j) for j in decoded]
     last = " ".join(str(len(six[f])) for f in range(6))
     return f"OK faces={len(sizes)} side={side} seam={seams(arrays):.2f} face_bytes_mean={sum(sizes) // len(sizes)} face_bytes_max={max(sizes)} last_faces={last}"
 

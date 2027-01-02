@@ -164,7 +164,7 @@ echo "note FOREST $(said 'CUBE face' | tail -6 | sed 's/.*CUBE //' | tr '\n' ';'
 measure frame-cube 20
 over
 report forest
-# W2r: the session's faces leave out the near terrain. NOT RUN YET in a game. Each is compared with the same face captured again from its eye
+# W2r: the session's faces leave out the near terrain. Each is compared with the same face captured again from its eye
 # without a near plane and with it N blocks ahead: N = (24 - 0.9 - 4.4) / sqrt(3), session.rs#near_cut at the full radius (the set of this place is whole).
 mkdir -p "$W/cut"
 line=$(py recut "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/cut")" 10.8); [ "$line" = OK ] || fail "cut: $line"
