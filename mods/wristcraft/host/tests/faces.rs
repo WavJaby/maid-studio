@@ -1,5 +1,5 @@
 //! Finding and merging on small made-up places whose answer can be counted by hand.
-use watch_host::faces::{Holed, LEAF_RADII, LIMIT, Leaves, Limit, Paint, RADIUS, REACH, Record, Seen, merge, visible, within};
+use watch_host::faces::{Holed, LEAF_RADII, LIMIT, Leaves, Limit, Paint, RADIUS, REACH, Record, Seen, merge, start, visible, within};
 use watch_host::scene::{Pose, Quad, Region, Scene, Sprite, State};
 use watch_host::shapes::{BLEND_GLASS, BLEND_WATER, FALLING, Model, RISING, Shapes};
 use watch_host::textures::{HOLE, Palette, compose};
@@ -592,4 +592,41 @@ fn over_limit_drops_faces_seen_only_through_leaf_holes_farthest_first() {
     let (records_m, cut_m) = within(&region, &shapes, found_m, |h| search_at(&moved, h), &moved, 0, &Day, at_8, &mut leaves);
     assert!(records_m.len() <= at_8);
     assert_eq!((cut_m.leaves, cut_m.behind_leaves, cut_m.plants), (8.0, 0, 0), "moving eye shrinks radius down to 8 before dropping through-hole faces: {cut_m:?}");
+}
+
+const FROM: Pose = Pose { eye: [0.5, 64.0, 0.5], yaw: 175.0, pitch: 10.0 };
+
+/// A set made at `FROM`, the next one allowed, no block changed.
+fn again(to: Pose) -> bool {
+    start(false, true, false, &FROM, &to)
+}
+
+#[test]
+fn a_turn_starts_a_set_at_15_degrees_the_short_way_round() {
+    assert!(!again(FROM));
+    for (yaw, starts) in [(160.1, false), (159.9, true), (-170.1, false), (-169.9, true), (-175.0, false), (535.0, false)] {
+        assert_eq!(again(Pose { yaw, ..FROM }), starts, "yaw {yaw}");
+    }
+    for (pitch, starts) in [(24.9, false), (25.1, true), (-4.9, false), (-5.1, true)] {
+        assert_eq!(again(Pose { pitch, ..FROM }), starts, "pitch {pitch}");
+    }
+}
+
+#[test]
+fn any_step_of_the_eye_starts_a_set() {
+    for axis in 0..3 {
+        for (step, starts) in [(5e-7, false), (2e-6, true), (-2e-6, true), (0.03, true)] {
+            let mut to = FROM;
+            to.eye[axis] += step;
+            assert_eq!(again(to), starts, "axis {axis} step {step}");
+        }
+    }
+}
+
+#[test]
+fn a_block_change_and_the_first_set_need_no_movement_and_only_the_first_no_rate() {
+    assert!(start(false, true, true, &FROM, &FROM));
+    assert!(!start(false, false, true, &FROM, &FROM));
+    assert!(!start(false, false, false, &FROM, &Pose { yaw: 0.0, ..FROM }));
+    assert!(start(true, false, false, &FROM, &FROM));
 }

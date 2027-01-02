@@ -152,6 +152,24 @@ pub fn basis(yaw: f32, pitch: f32) -> [V3; 3] {
     [[-sy * cp, -sp, cy * cp], [-cy, 0.0, -sy], [-sy * sp, cp, cy * sp]]
 }
 
+/// Standing, a new set starts once the look is this far from the last set's: half of `TURN`, the rest being for the turn until the set shows
+/// (250-300 ms measured; at 0.3 s up to 50 degrees/s, faster outruns any threshold). The looks of a search overlap: nothing is missing before that.
+/// No such share of `STEP` for the eye: the tried eyes are whole blocks apart and `RADIUS` counts from the eye, so any step starts a set.
+pub const TURNED: f32 = TURN / 2.0;
+
+/// Whether `to` is more than `moved` blocks, or `turned` degrees or more (yaw the short way round, or pitch), from `from`.
+pub fn outrun(from: &Pose, to: &Pose, moved: f64, turned: f32) -> bool {
+    let d: [f64; 3] = std::array::from_fn(|i| to.eye[i] - from.eye[i]);
+    let yaw = (to.yaw - from.yaw + 180.0).rem_euclid(360.0) - 180.0;
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > moved * moved || yaw.abs() >= turned || (to.pitch - from.pitch).abs() >= turned
+}
+
+/// Whether to start a set now; the caller holds that none is in flight. `first`: none made yet in this session. `due`: the rate allows one.
+/// `changed`: a block.
+pub fn start(first: bool, due: bool, changed: bool, from: &Pose, to: &Pose) -> bool {
+    first || due && (changed || outrun(from, to, MOVE, TURNED))
+}
+
 /// Which leaves of a search keep their holes; the others are solid and hide what is behind them.
 #[derive(Clone, Copy, Debug)]
 pub struct Holed<'a> {

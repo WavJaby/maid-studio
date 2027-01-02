@@ -36,6 +36,8 @@ pub mod water;
 pub mod colour;
 /// W2p: near-leaf holes and turn stability.
 pub mod w2p;
+/// W2q: when to start a face set.
+pub mod w2q;
 
 impl faces::Paint for scene::Scene {
     fn light(&self, cell: u32) -> u8 {
