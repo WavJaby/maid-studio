@@ -9,7 +9,7 @@ def sums(path):
 
 
 work, out = sys.argv[1], sys.argv[2]
-head = "# bash mods/watch/gate/w2i.sh, then python -I mods/watch/gate/w2i_csv.py <checkout>/.tmp/watch-probe/w2i evidence\n"
+head = "# bash mods/wristcraft/gate/w2i.sh, then python -I mods/wristcraft/gate/w2i_csv.py <checkout>/.tmp/watch-probe/w2i evidence\n"
 with open(f"{out}/w2i-ring.csv", "w", newline="\n") as f:
     f.write(head + "place,candidate,metric,median,p95,worst,count\n")
     for path in sorted(glob.glob(f"{work}/ring-*.txt")):

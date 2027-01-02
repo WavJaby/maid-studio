@@ -1,7 +1,7 @@
 // Hands the mod the game's own finished quads of the states it asks for through `block_sprites`, whose public answer leaves out crossed
 // planes and turned elements. Does nothing on another mod's call.
 fn watch_shapes(game: &Game<'_>, blocks: &[horizon_world::registry::BlockStateId]) {
-    if !mod_horizon_watch::wants_quads() {
+    if !mod_wristcraft::wants_quads() {
         return;
     }
     let lookup = game.native_sprite_lookup();
@@ -11,7 +11,7 @@ fn watch_shapes(game: &Game<'_>, blocks: &[horizon_world::registry::BlockStateId
         for face in models.iter().flat_map(|(_, model)| &model.faces) {
             let quad = &face.quad;
             quads.push((
-                mod_horizon_watch::Quad {
+                mod_wristcraft::Quad {
                     at: quad.positions,
                     uv: quad.uv,
                     sprite: 0,
@@ -23,6 +23,6 @@ fn watch_shapes(game: &Game<'_>, blocks: &[horizon_world::registry::BlockStateId
                 lookup.sprite(face.layer),
             ));
         }
-        mod_horizon_watch::quads(quads);
+        mod_wristcraft::quads(quads);
     }
 }

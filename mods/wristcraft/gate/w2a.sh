@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# W2a gate (plan/mods/watch W2a): face sets at a forest's edge, among its trees, in a village, a yard of odd shapes and indoors. Host tests, then the hidden game: scene dumps with the camera's
+# W2a gate (plan/mods/wristcraft W2a): face sets at a forest's edge, among its trees, in a village, a yard of odd shapes and indoors. Host tests, then the hidden game: scene dumps with the camera's
 # picture of each place, sets built on a thread while the player walks. Then the host report over the dumps, and once more with faces left out.
 # Prints `GATE W2a PASS|FAIL <point> <numbers>`. Only one gate may run on a PC at a time; `build` as the argument: compile only. Env: lib.sh.
 # `dumps` as the argument: only the host part, over the dumps of the last run; needs no lease. Pairs of pictures: <work>/<place>-camera.png, -watch.png.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2a
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 PLACES="forest woods village yard indoors"
 # a whole new set within this, ms (plan W2a)
 WHOLE=250
@@ -14,7 +14,7 @@ HOLES=10
 # blocks a walk must cover, else it stood at a tree
 FAR=15
 
-host(){ (cd "$ROOT/mods/watch/host" && CARGO_TARGET_DIR="$(cygpath -m "$ROOT/target/watch-host")" cargo "$@"); }
+host(){ (cd "$ROOT/mods/wristcraft/host" && CARGO_TARGET_DIR="$(cygpath -m "$ROOT/target/watch-host")" cargo "$@"); }
 field(){ sed -n "s/.* $1=\([^ ]*\).*/\1/p"; }
 
 report(){

@@ -380,7 +380,7 @@ def main():
     p.add_argument("--scene")
     p.add_argument("--leads", default="0,0.2,0.35,0.5,0.75,1.0")
     args = p.parse_args()
-    cmd_line = "python mods/watch/gate/w2i_shift.py " + " ".join(sys.argv[1:])
+    cmd_line = "python mods/wristcraft/gate/w2i_shift.py " + " ".join(sys.argv[1:])
     if args.mode in ("inf", "box"):
         run_shift(args.rec, args.out, args.mode == "box", cmd_line)
     elif args.mode == "lead":

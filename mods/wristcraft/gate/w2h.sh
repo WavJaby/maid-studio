@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# W2h and W2k (plan/mods/watch): numbers for the mod's leaf rule over w2g's walk, and for water seen through (measurement only, not in the mod).
+# W2h and W2k (plan/mods/wristcraft): numbers for the mod's leaf rule over w2g's walk, and for water seen through (measurement only, not in the mod).
 # One hidden game run stores the blocks around w2g's walk and the river of `forest`, and once more with stained glass added; then the host sweep runs over
 # the dumps, with no game. Start through .agents/skills/leased-gate/leased.sh (the times need the PC to itself). `sweep`: only the sweep over the last dumps,
 # `build`: compile only. REC=<walk recording> (default: the main checkout's .tmp/pm/far/final-walk.rec). Env: lib.sh.
 # Dumps hold game textures: <checkout>/.tmp/watch-probe/w2h/ only. The sweep's tables: <work>/walk.txt, <work>/river.txt.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2h
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 REC=${REC:-$MAIN/.tmp/pm/far/final-walk.rec}
 sweep(){
   [ -s "$W/walk.scene" ] && [ -s "$W/glass.scene" ] || fail "no dumps in $W"

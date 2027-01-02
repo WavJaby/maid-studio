@@ -1,5 +1,5 @@
-id = "horizon_watch"
-name = "HorizonWatch"
+id = "wristcraft"
+name = "WristCraft"
 version = "0.1.0"
 description = "Plays Minecraft from a watch: faces and pictures out, walking, looking and touching in, only while allowed"
 authors = []

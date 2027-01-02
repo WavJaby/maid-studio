@@ -1,5 +1,5 @@
 //! What the face finder works on: block cells, their light and tint, the models of their states and the sprites. No game types, so that a
-//! dump of it runs in host tests (`mods/watch/host`). Axes as in the game (y up); a cube of cells is indexed x, then z, then y.
+//! dump of it runs in host tests (`mods/wristcraft/host`). Axes as in the game (y up); a cube of cells is indexed x, then z, then y.
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 

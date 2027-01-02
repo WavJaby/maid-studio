@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const MOD: &str = "horizon_watch";
+pub const MOD: &str = "wristcraft";
 /// Settings: the permission, and the faces above which far leaves turn solid.
 pub const REMOTE: &str = "remote";
 pub const SOLID: &str = "solid_leaves";
@@ -29,7 +29,7 @@ pub const LEAD_AUTO: &str = "picture_lead_auto";
 pub const LEAD: &str = "picture_lead_seconds";
 pub const KEY: &str = "end_remote";
 
-/// `config/horizon_watch/`: `link.txt` with address and key, `refused` = the stamp of the access file whose key was refused.
+/// `config/wristcraft/`: `link.txt` with address and key, `refused` = the stamp of the access file whose key was refused.
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 static EVENTS: Mutex<Vec<(u64, Event)>> = Mutex::new(Vec::new());
 static LINK: Mutex<Option<Link>> = Mutex::new(None);
@@ -280,7 +280,7 @@ impl Link {
             on_socket(host, route.local(), &mut self.local, |socket| route.step(socket, false, now));
         }
         let Some(file) = file else {
-            self.status = "no config/horizon_watch/link.txt";
+            self.status = "no config/wristcraft/link.txt";
             return;
         };
         if self.stopped.as_ref() == Some(&file) {

@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# W2b gate (plan/mods/watch W2b): the link played in the hidden game against the mod's own stand-in for the backend and the watch; no socket, nothing leaves the PC.
+# W2b gate (plan/mods/wristcraft W2b): the link played in the hidden game against the mod's own stand-in for the backend and the watch; no socket, nothing leaves the PC.
 # Prints `GATE W2b PASS|FAIL <point> <numbers>`. Only one gate may run on a PC at a time; `build` as the argument: compile only. Env: lib.sh.
 # Recordings (game textures inside: .tmp only) and the full log: <work> = <checkout>/.tmp/watch-probe/w2b/; the layout is in src/standin.rs.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2b
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 begin "${1:-}"
 field(){ sed -n "s/.* $1=\([^ ]*\).*/\1/p"; }
 rm -f "$W"/*.rec
 
 # the setting is kept across starts: off before the access file is there
-ACCESS="$GAME/config/horizon_watch"
+ACCESS="$GAME/config/wristcraft"
 m "remote off"; await "REMOTE " >/dev/null
 mkdir -p "$ACCESS"; rm -f "$ACCESS/refused"; printf 'url=wss://watch.invalid/game\nkey=gate\n' > "$ACCESS/link.txt"
 

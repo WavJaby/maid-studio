@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# W2f and W2g gate (plan/mods/watch): the far cube in the hidden game against the mod's own stand-in; no socket, nothing leaves the PC.
+# W2f and W2g gate (plan/mods/wristcraft): the far cube in the hidden game against the mod's own stand-in; no socket, nothing leaves the PC.
 # Prints `GATE W2g PASS|FAIL <point> <numbers>`. Start through .agents/skills/leased-gate/leased.sh. Env: lib.sh. `build`: compile only.
 # Recordings and pictures (game textures inside: .tmp only): <work> = <checkout>/.tmp/watch-probe/w2g/.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2g
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 field(){ sed -n "s/.* $1=\([^ ]*\).*/\1/p"; }
 cargo build -q --manifest-path "$MOD/host/Cargo.toml" --bin face_over > "$W/over-build.log" 2>&1 || fail "face_over build, see $W/over-build.log"
 # the game's own option, as the watch's trial installation has it: a walk among trees goes up a step by itself
 GAME_OPTIONS=autoJump:true
 begin "${1:-}"
 rm -f "$W"/*.rec "$W"/*.jpg
-ACCESS="$GAME/config/horizon_watch"
+ACCESS="$GAME/config/wristcraft"
 m "remote off"; await "REMOTE " >/dev/null
 mkdir -p "$ACCESS"; rm -f "$ACCESS/refused"; printf 'url=wss://watch.invalid/game\nkey=gate\n' > "$ACCESS/link.txt"
 STANDINS=0

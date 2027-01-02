@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# W2m (plan/mods/watch): water and glass against the real background. Measurement only, nothing of it is in the mod.
+# W2m (plan/mods/wristcraft): water and glass against the real background. Measurement only, nothing of it is in the mod.
 # W2M_STEP=river: one hidden game run records the mod's own walk at W2h's river with red stained glass (stand-in: face sets, poses, sky rounds), stores
 #   the blocks, shoots the game's 240 px pictures at poses of that walk and, over a black and white floor, every stained glass and water against the bare
 #   floor; then the host sweep marks water and glass in the recording (river-blend-sky.rec).
@@ -9,7 +9,7 @@
 # <checkout>/.tmp/watch-probe/w2m/ only.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2m
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 STEP=${W2M_STEP:-river}
 EXE=$ROOT/target/watch-host/release/w2h.exe
 py(){ python -I -c 'import runpy,sys; sys.path.insert(0, sys.argv[1]); sys.argv=sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")' "$(cygpath -m "$MOD/gate")" "$(cygpath -m "$MOD/gate/$1")" "${@:2}" | tr -d '\r'; }
@@ -62,7 +62,7 @@ stand -240 32 0
 glaze
 
 river(){
-  local ACCESS="$GAME/config/horizon_watch" n
+  local ACCESS="$GAME/config/wristcraft" n
   m "remote off"; await "REMOTE " >/dev/null
   mkdir -p "$ACCESS"; rm -f "$ACCESS/refused"; printf 'url=wss://watch.invalid/game\nkey=gate\n' > "$ACCESS/link.txt"
   w(){ m "watch $*"; }

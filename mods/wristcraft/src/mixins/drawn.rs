@@ -1,10 +1,10 @@
 // Copies the view's picture into a mapped buffer of a small ring. Mapped after the frame's submit, taken when the GPU is done: no wait.
 // The wgpu types stay here (the mod crate has no wgpu); buffers cross as Box<dyn Any>.
 fn watch_drawn(view: &mut WorldViewDrawn<'_>) {
-    if view.id != mod_horizon_watch::VIEW_ID {
+    if view.id != mod_wristcraft::VIEW_ID {
         return;
     }
-    let Some(shot) = mod_horizon_watch::begin_shot() else {
+    let Some(shot) = mod_wristcraft::begin_shot() else {
         return;
     };
     let (kind, pixel) = match view.color_format {
@@ -13,15 +13,15 @@ fn watch_drawn(view: &mut WorldViewDrawn<'_>) {
         wgpu::TextureFormat::Rgb10a2Unorm => (2, 4),
         wgpu::TextureFormat::Rgba16Float => (3, 8),
         other => {
-            mod_horizon_watch::unreadable(::std::format!("{other:?}"));
+            mod_wristcraft::unreadable(::std::format!("{other:?}"));
             return;
         }
     };
-    mod_horizon_watch::format(::std::format!("{:?}", view.color_format));
+    mod_wristcraft::format(::std::format!("{:?}", view.color_format));
     let [width, height] = view.size;
     let stride = (width * pixel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let size = u64::from(stride * height);
-    let buffer = mod_horizon_watch::free_buffer()
+    let buffer = mod_wristcraft::free_buffer()
         .and_then(|b| b.downcast::<wgpu::Buffer>().ok())
         .filter(|b| b.size() == size)
         .map_or_else(
@@ -44,10 +44,10 @@ fn watch_drawn(view: &mut WorldViewDrawn<'_>) {
         view.color.size(),
     );
     let device = view.device.clone();
-    mod_horizon_watch::set_poll(::std::boxed::Box::new(move || {
+    mod_wristcraft::set_poll(::std::boxed::Box::new(move || {
         let _ = device.poll(wgpu::PollType::Poll);
     }));
-    mod_horizon_watch::after_submit(::std::boxed::Box::new(move || {
+    mod_wristcraft::after_submit(::std::boxed::Box::new(move || {
         let held = buffer.clone();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
             if result.is_ok()
@@ -56,9 +56,9 @@ fn watch_drawn(view: &mut WorldViewDrawn<'_>) {
                 let data = range.to_vec();
                 ::core::mem::drop(range);
                 held.unmap();
-                mod_horizon_watch::arrived(shot, data, [width, height], stride, kind);
+                mod_wristcraft::arrived(shot, data, [width, height], stride, kind);
             }
-            mod_horizon_watch::end_shot(::std::boxed::Box::new(held));
+            mod_wristcraft::end_shot(::std::boxed::Box::new(held));
         });
     }));
 }

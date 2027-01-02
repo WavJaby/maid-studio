@@ -1,4 +1,4 @@
-//! HorizonWatch: Minecraft on a watch. The game shows the watch the faces around the player and takes its walking, looking and touching.
+//! WristCraft: Minecraft on a watch. The game shows the watch the faces around the player and takes its walking, looking and touching.
 /// Not `eprintln!`: it panics once the launcher holding the other end of the pipe is closed, and that ends the game.
 macro_rules! say {
     ($($a:tt)*) => {{
@@ -44,10 +44,10 @@ use mod_api::{self, *};
 use std::path::PathBuf;
 
 #[derive(Default)]
-struct HorizonWatch;
+struct WristCraft;
 
 #[mod_api::horizon_mod]
-impl Hooks for HorizonWatch {
+impl Hooks for WristCraft {
     fn register(&self, registrar: &mut dyn Registrar, context: &RegistrationContext) {
         match context.instance_dir() {
             Ok(InstanceDirectory::Windows(units)) => {

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# W2i (plan/mods/watch): numbers for a coarse ring behind the full blocks. Measurement only, nothing of it is in the mod.
+# W2i (plan/mods/wristcraft): numbers for a coarse ring behind the full blocks. Measurement only, nothing of it is in the mod.
 # One hidden game run stores the blocks out to 50 blocks around w2g's walk, a village, plains and swamp, and the game's own 240 px pictures at known
 # poses (what the sky picture shows); then `w2h ring` / `w2h colour` sweep them with no game. Start through .agents/skills/leased-gate/leased.sh.
 # `sweep`: only the sweeps over the last dumps. `build`: compile only. REC=<walk recording> (default: the main checkout's .tmp/pm/far/final-walk.rec).
 # Dumps and pictures hold game textures: <checkout>/.tmp/watch-probe/w2i/ only.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2i
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 REC=${REC:-$MAIN/.tmp/pm/far/final-walk.rec}
 EXE=$ROOT/target/watch-host/release/w2h.exe
 py(){ python -I -c 'import runpy,sys; sys.path.insert(0, sys.argv[1]); sys.argv=sys.argv[2:]; runpy.run_path(sys.argv[0], run_name="__main__")' "$(cygpath -m "$MOD/gate")" "$(cygpath -m "$MOD/gate/$1")" "${@:2}" | tr -d '\r'; }

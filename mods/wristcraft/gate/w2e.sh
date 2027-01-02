@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# W2e gate (plan/mods/watch W2e): the hidden game's mod connects over a real socket to the stand-in relay on 127.0.0.1 (host/src/bin/relay.rs:
+# W2e gate (plan/mods/wristcraft W2e): the hidden game's mod connects over a real socket to the stand-in relay on 127.0.0.1 (host/src/bin/relay.rs:
 # the W2b stand-in behind a port), by a real access file with a free port and an invented key.
 # Prints `GATE W2e PASS|FAIL <point> <numbers>`. Start through .agents/skills/leased-gate/leased.sh. Env: lib.sh.
 # W2E_MODE (or the argument, since leased.sh passes none): `build`: compile only. `frame`: only the frame time, without and with a session (a `note FRAME` line; FRAME_RUN names it).
 # Recordings (game textures inside: .tmp only) and the logs: <work> = <checkout>/.tmp/watch-probe/w2e/.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w2e
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 MODE=${1:-${W2E_MODE:-}}
 field(){ sed -n "s/.* $1=\([^ ]*\).*/\1/p"; }
 
@@ -35,7 +35,7 @@ next(){ local n; n=$(rsaid "$1" | wc -l); w "$2"; rawait "$1" $((n + 1)) "${3:-3
 GAME_OPTIONS=autoJump:true
 begin "$([ "$MODE" = build ] && echo build)"
 rm -f "$W"/*.rec "$W"/relay*.log "$W"/relay*.ctl
-ACCESS="$GAME/config/horizon_watch"
+ACCESS="$GAME/config/wristcraft"
 # the setting is kept across starts: off before the access file is there
 m "remote off"; await "REMOTE " >/dev/null
 mkdir -p "$ACCESS"; rm -f "$ACCESS/refused"

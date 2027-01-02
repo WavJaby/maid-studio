@@ -1,4 +1,4 @@
-//! The game-free modules of mods/watch, compiled without the game, and a stand-in for the watch's drawing.
+//! The game-free modules of mods/wristcraft, compiled without the game, and a stand-in for the watch's drawing.
 #[path = "../../src/faces.rs"]
 pub mod faces;
 #[path = "../../src/jpeg.rs"]

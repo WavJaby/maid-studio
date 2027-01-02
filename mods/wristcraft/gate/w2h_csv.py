@@ -10,7 +10,7 @@ rows = [(w[1], w[2], dict(p.split("=", 1) for p in w[3:])) for w in (line.split(
 item = sys.argv[3] if len(sys.argv) > 3 else "w2h"
 for name, (sets, columns) in TABLES.items():
     with open(f"{sys.argv[2]}/{item}-{name}.csv", "w", newline="\n") as out:
-        out.write(f"# bash mods/watch/gate/w2h.sh sweep, then python -I mods/watch/gate/w2h_csv.py <walk.txt + river.txt> evidence {item}\n")
+        out.write(f"# bash mods/wristcraft/gate/w2h.sh sweep, then python -I mods/wristcraft/gate/w2h_csv.py <walk.txt + river.txt> evidence {item}\n")
         out.write(",".join(["set", "candidate", "sets", *columns.split()]) + "\n")
         for where, candidate, values in rows:
             if where in sets.split():

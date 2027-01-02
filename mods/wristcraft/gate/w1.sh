@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# W1 gate (plan/mods/watch W1): builds mods/watch against the pinned engine, plays it hidden on a copy of the bench world and prints
+# W1 gate (plan/mods/wristcraft W1): builds mods/wristcraft against the pinned engine, plays it hidden on a copy of the bench world and prints
 # `GATE W1 PASS|FAIL <point> <numbers>`. Only one gate may run on a PC at a time. Env: lib.sh.
 # `build` as the argument: compile only, no game; through leased.sh too.
 # Pictures and the full log: <checkout>/.tmp/watch-probe/w1/.
 ROOT=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 ITEM=w1
-. "$ROOT/mods/watch/gate/lib.sh"
+. "$ROOT/mods/wristcraft/gate/lib.sh"
 begin "${1:-}"
 
 # forest: birch

@@ -1,4 +1,4 @@
-# Shared by the gates of mods/watch; sourced after ROOT and ITEM are set. Builds the mod, starts the game hidden on a copy of the bench world.
+# Shared by the gates of mods/wristcraft; sourced after ROOT and ITEM are set. Builds the mod, starts the game hidden on a copy of the bench world.
 # Env as the bridge's gate/game.sh; W1_WORLD (default <main checkout>/refs/bench/world-26.3, only ever copied). Work: <checkout>/.tmp/watch-probe/$ITEM/.
 export HFB_WORK=${HFB_WORK:-$ROOT/.tmp/watch-probe/$ITEM} HFB_INSTANCE=${HFB_INSTANCE:-watch-$ITEM}
 # the launcher defaults of leased.sh
@@ -6,7 +6,7 @@ MAIN=$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-d
 export HFB_LAUNCHER=${HFB_LAUNCHER:-$MAIN/refs/horizon-app/launcher/horizon-launcher.exe}
 export HORIZON_LAUNCHER_HOME=${HORIZON_LAUNCHER_HOME:-$(cygpath -m "$MAIN")/refs/horizon-app/gate-launcher-data}
 . "$ROOT/mods/horizon-fabric-bridge/gate/game.sh"
-MOD=$ROOT/mods/watch
+MOD=$ROOT/mods/wristcraft
 BAD=
 
 build(){
@@ -65,7 +65,7 @@ launch 1 854 480
 c open "$WORLD" >> "$W/ctl.log"
 c wait-for loaded --timeout 60 >> "$W/ctl.log" || { c click open-without-a-backup >> "$W/ctl.log"; c wait-for loaded --timeout 90 >> "$W/ctl.log"; }
 c state | grep -q '"screen":"playing"' || fail "world not open, see $W/ctl.log"
-powershell -NoProfile -c "(Get-Process -Id $PID).Modules | ForEach-Object ModuleName" | grep -qi '^mod_horizon_watch\.dll' || fail "mod not loaded"
+powershell -NoProfile -c "(Get-Process -Id $PID).Modules | ForEach-Object ModuleName" | grep -qi '^mod_wristcraft\.dll' || fail "mod not loaded"
 for cmd in "gamemode creative" "time set noon" "gamerule advance_time false" "gamerule spawn_mobs false" "weather clear"; do run "$cmd"; done
 
 }
