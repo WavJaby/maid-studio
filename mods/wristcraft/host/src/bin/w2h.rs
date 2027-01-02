@@ -1,10 +1,10 @@
-//! `w2h walk BOX.scene POSES.tsv` and `w2h river BOX.scene [GLASS.scene]`: the leaf rule of the mod (`faces::Leaves`) over one dump of the world (gate/w2h.sh). `w2h ring walk|places`, `colour`, `rec`, `river-rec`: W2i (gate/w2i.sh, ring_sweep.rs). `behind`, `near`, `fit`, `recut`: W2m (gate/w2m.sh, water.rs). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
+//! `w2h walk BOX.scene POSES.tsv` and `w2h river BOX.scene [GLASS.scene]`: the leaf rule of the mod (`faces::Leaves`) over one dump of the world (gate/w2h.sh). `w2h ring walk|places`, `colour`, `rec`, `river-rec`: W2i (gate/w2i.sh, ring_sweep.rs). `behind`, `near`, `fit`, `recut`: W2m (gate/w2m.sh, water.rs). `sky`: W2r (sky_cut.rs). Prints `SUM <set> <candidate> <what>=median/p95/worst ...` (R: worst = least) and `ROW` lines
 //! per set. The finder runs one set at a time, on its own 3 threads; times are this PC's and mean something only while no game runs.
 use std::collections::HashMap;
 use std::time::Instant;
 use watch_host::candidates::{flips, leaf_states, missing, part};
 use watch_host::report::{Tally, World, timed};
-use watch_host::{colour, ring_sweep, w2p, water};
+use watch_host::{colour, ring_sweep, sky_cut, w2p, water};
 use watch_host::faces::{self, Holed, LEAF_RADII, LIMIT, Leaves, SPARE, Seen, exposed, merge, origin, within};
 use watch_host::scene::{Pose, Scene};
 
@@ -248,6 +248,7 @@ fn main() {
         ("recut", _) => return water::recut(arg(1), arg(2), arg(3)),
         ("behind", _) => return water::behind(arg(1), arg(2), arg(3), args.get(4).map_or(1, |v| v.parse().expect("every"))),
         ("near", _) => return water::near(arg(1), arg(2), arg(3), arg(4)),
+        ("sky", _) => return sky_cut::sky(arg(1), arg(2), arg(3)),
         // W2d (colour.rs)
         ("w2d-river", _) => return colour::river_step1(arg(1), arg(2)),
         ("w2d-w2i", _) => return colour::w2i_step1(arg(1)),

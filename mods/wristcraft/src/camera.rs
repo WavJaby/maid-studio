@@ -69,12 +69,15 @@ struct Capture {
     /// When the eye was fixed, on the link's clock.
     at: Duration,
     face: usize,
+    /// Near plane this far ahead of the eye, blocks; 0: the game's own.
+    near: f32,
     /// Its view was asked of this frame; drawn; its picture came.
     asked: bool,
     drawn: bool,
     read: bool,
+    /// W2m: the file a face captured again goes to.
     #[cfg(watch_probe)]
-    again: Option<(f32, String)>,
+    again: Option<String>,
 }
 
 static CAMERA: Mutex<Camera> = Mutex::new(Camera {
@@ -118,7 +121,7 @@ pub fn save_next(path: String) {
 }
 
 /// The face for the session from `from`, else from where the last frame's eye was, unless a capture is under way for it.
-pub fn capture_face(session: u32, face: u8, from: Option<[f64; 3]>, at: Duration) {
+pub fn capture_face(session: u32, face: u8, from: Option<[f64; 3]>, near: f32, at: Duration) {
     let mut c = camera();
     let Some((eye, ..)) = c.pose else { return };
     if c.cube.as_ref().is_none_or(|cube| cube.session != session) {
@@ -130,6 +133,7 @@ pub fn capture_face(session: u32, face: u8, from: Option<[f64; 3]>, at: Duration
             eye,
             at,
             face: usize::from(face),
+            near,
             asked: false,
             drawn: false,
             read: false,
@@ -162,7 +166,7 @@ fn next_again(c: &mut Camera) {
     }
     if let Some(a) = c.again.pop() {
         c.cubes += 1;
-        c.cube = Some(Capture { number: c.cubes, session: 0, eye: a.eye, at: Duration::ZERO, face: a.face, asked: false, drawn: false, read: false, again: Some((a.near, a.out)) });
+        c.cube = Some(Capture { number: c.cubes, session: 0, eye: a.eye, at: Duration::ZERO, face: a.face, near: a.near, asked: false, drawn: false, read: false, again: Some(a.out) });
     }
 }
 
@@ -191,13 +195,12 @@ pub fn recapture(list: &str) {
     say!("RECAPTURE faces={}", c.again_left);
 }
 
-/// W2m: the near plane of the face asked of this frame, where it is not the game's own: points `near` blocks or more ahead of the eye are drawn.
-/// Of the six faces together this leaves out the cube of half side `near` about the eye.
-#[cfg(watch_probe)]
+/// The near plane of the face asked of this frame, where it is not the game's own: points `near` blocks or more ahead of the eye are drawn.
+/// Of the six faces together this leaves out the cube of half side `near` about the eye: what the face sets show already (`session::near_cut`).
 pub fn view_clip() -> Option<[f64; 4]> {
     let c = camera();
     let cube = c.cube.as_ref().filter(|cube| cube.asked)?;
-    let near = f64::from(cube.again.as_ref()?.0);
+    let near = f64::from(cube.near);
     let [yaw, pitch] = FACES[cube.face].map(|v| f64::from(v).to_radians());
     // the game's look, whole steps at the six faces
     let ahead = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()].map(f64::round);
@@ -329,7 +332,7 @@ fn encode(number: u32, face: usize, picture: &Picture, quality: u8) {
 /// W2m: a face captured again goes to its file; any other is handed back.
 #[cfg(watch_probe)]
 fn written(cube: Capture, jpeg: &[u8]) -> Option<Capture> {
-    let Some((_, out)) = &cube.again else { return Some(cube) };
+    let Some(out) = &cube.again else { return Some(cube) };
     if let Err(e) = std::fs::write(out, jpeg) {
         say!("RECAPTURE write failed {out}: {e}");
     }

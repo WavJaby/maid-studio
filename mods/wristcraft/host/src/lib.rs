@@ -30,6 +30,8 @@ pub mod draw;
 pub mod report;
 pub mod ring;
 pub mod ring_sweep;
+/// W2r: the sky picture without the near blocks, in the watch's view.
+pub mod sky_cut;
 /// W2m: water and glass against the sky picture.
 pub mod water;
 /// W2d: colour breakdown and palette evaluation.

@@ -2,7 +2,7 @@
 use std::time::Duration;
 use watch_host::faces::{Cut, Material, Record};
 use watch_host::route::{ANSWER, Access, Dial, Event, FIRST, News, Relay, Route, STEADY, Sent, Socket};
-use watch_host::session::{Act, RATE, Session, WINDOW};
+use watch_host::session::{Act, RATE, Session, WINDOW, near_cut};
 use watch_host::set::{Set, Times};
 use watch_host::textures::{Assigned, Palette};
 use watch_host::wire::{self, CUBE, FromWatch, Input, Phase, Pose, decode, watch};
@@ -170,6 +170,35 @@ fn a_hello_is_answered_with_world_textures_faces() {
     b.sent.clear();
     (0..3).for_each(|_| b.tick());
     assert_eq!(b.kinds(), [1, 2, 3]);
+}
+
+#[test]
+fn the_near_cut_of_the_sky_fits_inside_what_the_faces_cover() {
+    // (radius - 0.9 - 4.4) / sqrt(3), by hand
+    for (radius, n) in [(24.0, 10.797), (16.0, 6.178), (8.0, 1.559)] {
+        assert!((near_cut(radius) - n).abs() < 0.002, "radius {radius}: {}", near_cut(radius));
+    }
+    assert_eq!(near_cut(5.0), 0.0, "never behind the eye");
+}
+
+#[test]
+fn the_sky_is_cut_by_the_radius_of_the_set_handed_over_last() {
+    let mut b = Bench::new();
+    assert_eq!(b.session.near(), 0.0, "nothing covers a hole before the first set");
+    b.session.put_set(42, &palette(), &set(0, 1));
+    assert_eq!(b.session.near(), near_cut(24.0));
+    let mut small = set(0, 1);
+    small.cut.radius = 16.0;
+    // one still waiting to leave: refused, and so is its radius
+    b.session.put_set(42, &palette(), &small);
+    assert_eq!(b.session.near(), near_cut(24.0));
+    (0..6).for_each(|_| b.tick());
+    b.session.put_set(41, &palette(), &small);
+    assert_eq!(b.session.near(), near_cut(24.0), "a set of another session");
+    b.session.put_set(42, &palette(), &small);
+    assert_eq!(b.session.near(), near_cut(16.0));
+    b.session.receive(&watch::hello(), ms(b.now));
+    assert_eq!(b.session.near(), 0.0, "a new session has no set yet");
 }
 
 #[test]

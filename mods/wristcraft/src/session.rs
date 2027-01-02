@@ -41,6 +41,15 @@ fn slots(broken: &str) -> usize {
 }
 /// Faces of the cube a second at most, unless the setting says otherwise.
 pub const FACES_A_SECOND: u8 = 5;
+/// Worst distance, blocks, between the eye of a sky picture on the watch and the player's: W2m's walk, the face ahead (median 1.6, p95 2.8). Includes the lead.
+pub const EYE_OFF: f64 = 4.4;
+
+/// Half side N of the cube the six sky cameras leave out (near plane N ahead of each) while faces of `radius` are in force; 0: no cut.
+/// A set holds every face whose block's centre is within `radius` of the eye, so all within `radius - 0.9` (a block's half diagonal) is covered.
+/// The cube is about the picture's eye, its corner N*sqrt(3) off, that eye `EYE_OFF` off the player's: N*sqrt(3) + EYE_OFF <= radius - 0.9.
+pub fn near_cut(radius: f32) -> f32 {
+    ((f64::from(radius) - 0.9 - EYE_OFF) / 3f64.sqrt()).max(0.0) as f32
+}
 
 /// What the game has to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,6 +195,8 @@ struct Running {
     set: VecDeque<Vec<u8>>,
     set_id: u32,
     shown_set: u32,
+    /// Radius of the set handed over last, `near_cut`'s input; 0 before the first: nothing covers what a cut would leave out.
+    radius: f32,
     /// The `faces` sent last, to send again.
     faces: Vec<u8>,
     set_wait: Option<Unshown>,
@@ -527,10 +538,16 @@ impl Session {
             r.set.push_back(wire::world(r.id, palette));
         }
         r.set_id += 1;
+        r.radius = set.cut.radius;
         r.tally.faces.push(set.records.len());
         r.tally.solid += usize::from(set.cut.leaves < crate::faces::RADIUS);
         r.set.extend(set.textures.new.chunks(TEXTURES).map(wire::textures));
         r.set.push_back(wire::faces(r.set_id, set.origin, set.records.iter().map(|f| (*f, set.textures.slots[&f.material]))));
+    }
+
+    /// The near distance of a sky face captured now.
+    pub fn near(&self) -> f32 {
+        self.running.as_ref().map_or(0.0, |r| near_cut(r.radius))
     }
 
     /// The delay measured this session, once enough faces were answered, and the lead in force.

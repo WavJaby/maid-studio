@@ -164,6 +164,13 @@ echo "note FOREST $(said 'CUBE face' | tail -6 | sed 's/.*CUBE //' | tr '\n' ';'
 measure frame-cube 20
 over
 report forest
+# W2r: the session's faces leave out the near terrain. NOT RUN YET in a game. Each is compared with the same face captured again from its eye
+# without a near plane and with it N blocks ahead: N = (24 - 0.9 - 4.4) / sqrt(3), session.rs#near_cut at the full radius (the set of this place is whole).
+mkdir -p "$W/cut"
+line=$(py recut "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/cut")" 10.8); [ "$line" = OK ] || fail "cut: $line"
+next "RECAPTURE done" "recapture $(cygpath -m "$W/cut/list.txt")" 120 >/dev/null
+line=$(py closer "$(cygpath -m "$W/cut")"); echo "note CUT $line"
+verdict "$([ "$(echo "$line" | field down)" = 1 ] && echo 1)" "a real session's faces are cut: the down face is closer to the one with the near plane than to the one without ($line)"
 broken=$(py cube "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/forest")" broken)
 verdict "$(awk -v s="$(echo "$broken" | field seam)" 'BEGIN{exit !(s > 6)}' && echo 1)" "negative control: two faces swapped is a seam ($(echo "$broken" | field seam))"
 cargo run -q --manifest-path "$MOD/host/Cargo.toml" --bin face_over -- "$(cygpath -m "$W/forest.rec")" "$(cygpath -m "$W/forest/drawn.png")" > "$W/over.log" 2>&1 && echo "note OVER $(cat "$W/over.log") $(py over "$(cygpath -m "$W/forest")" "$(cygpath -m "$W/forest/drawn.png")")"

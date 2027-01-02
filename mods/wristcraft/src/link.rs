@@ -385,10 +385,10 @@ pub fn after(host: &mut dyn ClientHost) {
             on_socket(host, route.local(), &mut l.local, |socket| session.send(now, |message| route.send(socket, message)));
         }
         let stop = |from, to| blocks.as_ref().map_or(from, |(region, shapes)| lead::stop(region, shapes, from, to));
-        l.session.face_due(eye, riding, now, stop).and_then(|(face, from)| Some((l.session.id()?, face, from, now)))
+        l.session.face_due(eye, riding, now, stop).and_then(|(face, from)| Some((l.session.id()?, face, from, l.session.near(), now)))
     });
-    if let Some((session, face, from, at)) = cube {
-        crate::camera::capture_face(session, face, from, at);
+    if let Some((session, face, from, near, at)) = cube {
+        crate::camera::capture_face(session, face, from, near, at);
     }
 }
 
