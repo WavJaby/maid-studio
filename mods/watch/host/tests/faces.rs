@@ -517,30 +517,30 @@ fn leaf_radius_stays_fixed_while_only_turning() {
             AIR
         }
     });
-    let search_at = |p: &Pose| move |h: &Holed| visible(&region, &shapes, p, h);
+    let search_at = |p: &Pose, h: &Holed| visible(&region, &shapes, p, h);
     let mut leaves = Leaves::default();
-    let found0 = search_at(&pose)(&leaves.holed(leaves.first(pose.eye)));
-    let (_, cut0) = within(&region, &shapes, found0, search_at(&pose), &pose, 0, &Day, 60, &mut leaves);
+    let found0 = search_at(&pose, &leaves.holed(leaves.first(pose.eye)));
+    let (_, cut0) = within(&region, &shapes, found0, |h| search_at(&pose, h), &pose, 0, &Day, 60, &mut leaves);
     assert_eq!(cut0.leaves, 24.0);
 
     // Turn 180 deg at the exact same eye: radius stays 24.0 despite exceeding 60 uncut records.
     let turned = Pose { yaw: 180.0, ..pose };
-    let found1 = search_at(&turned)(&leaves.holed(leaves.first(turned.eye)));
-    let (records1, cut1) = within(&region, &shapes, found1, search_at(&turned), &turned, 0, &Day, 60, &mut leaves);
+    let found1 = search_at(&turned, &leaves.holed(leaves.first(turned.eye)));
+    let (records1, cut1) = within(&region, &shapes, found1, |h| search_at(&turned, h), &turned, 0, &Day, 60, &mut leaves);
     assert!(records1.len() <= 60);
     assert_eq!(cut1.leaves, 24.0, "turning alone must not drop leaf radius: {cut1:?}");
 
     // Move the eye: now radius drops down to 8.0 so z=-10 turns solid and hides z=-12.
     let moved = Pose { eye: [pose.eye[0], pose.eye[1], pose.eye[2] - 0.5], ..turned };
-    let found2 = search_at(&moved)(&leaves.holed(leaves.first(moved.eye)));
-    let (records2, cut2) = within(&region, &shapes, found2, search_at(&moved), &moved, 0, &Day, 60, &mut leaves);
+    let found2 = search_at(&moved, &leaves.holed(leaves.first(moved.eye)));
+    let (records2, cut2) = within(&region, &shapes, found2, |h| search_at(&moved, h), &moved, 0, &Day, 60, &mut leaves);
     assert!(records2.len() <= 60);
     assert_eq!(cut2.leaves, 8.0, "moving eye allows radius drop: {cut2:?}");
 
     // Turn back to +z without moving: radius stays locked at 8.0 even with plenty of spare records.
     let back = Pose { yaw: 0.0, ..moved };
-    let found3 = search_at(&back)(&leaves.holed(leaves.first(back.eye)));
-    let (_, cut3) = within(&region, &shapes, found3, search_at(&back), &back, 0, &Day, 60, &mut leaves);
+    let found3 = search_at(&back, &leaves.holed(leaves.first(back.eye)));
+    let (_, cut3) = within(&region, &shapes, found3, |h| search_at(&back, h), &back, 0, &Day, 60, &mut leaves);
     assert_eq!(cut3.leaves, 8.0, "turning alone must not step leaf radius up: {cut3:?}");
 }
 
@@ -561,19 +561,21 @@ fn over_limit_drops_faces_seen_only_through_leaf_holes_farthest_first() {
         }
     });
     let zero = watch_host::faces::origin(&pose);
-    let search_at = |p: &Pose| move |h: &Holed| visible(&region, &shapes, p, h);
-    let all_records = merge(&region, &visible(&region, &shapes, &pose, &Holed::ALL), zero, 0, &Day);
+    let search_at = |p: &Pose, h: &Holed| visible(&region, &shapes, p, h);
+    let all_seen = visible(&region, &shapes, &pose, &Holed::ALL);
+    let far_faces = all_seen.iter().filter(|s| region.position(s.cell as usize) == [0, 0, 18]).count();
+    let all_records = merge(&region, &all_seen, zero, 0, &Day);
     let direct_count = merge(&region, &visible(&region, &shapes, &pose, &Holed::NONE), zero, 0, &Day).len();
     // Lock radius at 24.0 looking away, then turn to pose so radius stays 24.0 and limit forces through-hole cut.
     let away = Pose { yaw: 180.0, ..pose };
     let mut leaves = Leaves::default();
-    let found_away = search_at(&away)(&leaves.holed(leaves.first(away.eye)));
-    within(&region, &shapes, found_away, search_at(&away), &away, 0, &Day, LIMIT, &mut leaves);
+    let found_away = search_at(&away, &leaves.holed(leaves.first(away.eye)));
+    within(&region, &shapes, found_away, |h| search_at(&away, h), &away, 0, &Day, LIMIT, &mut leaves);
 
-    let limit = all_records.len() - 1;
-    assert!(limit > direct_count);
-    let found = search_at(&pose)(&leaves.holed(leaves.first(pose.eye)));
-    let (records, cut) = within(&region, &shapes, found, search_at(&pose), &pose, 0, &Day, limit, &mut leaves);
+    let limit = all_records.len() - far_faces;
+    assert!(far_faces > 0 && limit > direct_count);
+    let found = search_at(&pose, &leaves.holed(leaves.first(pose.eye)));
+    let (records, cut) = within(&region, &shapes, found, |h| search_at(&pose, h), &pose, 0, &Day, limit, &mut leaves);
     assert!(records.len() <= limit);
     assert_eq!(cut.leaves, 24.0);
     assert!(cut.behind_leaves > 0 && cut.plants == 0 && cut.radius == 24.0 && cut.records == 0, "through-leaf faces drop before plants/radius/records: {cut:?}");
@@ -586,8 +588,8 @@ fn over_limit_drops_faces_seen_only_through_leaf_holes_farthest_first() {
     let moved = Pose { eye: [pose.eye[0], pose.eye[1], pose.eye[2] + 0.2], ..pose };
     let at_8 = merge(&region, &visible(&region, &shapes, &moved, &Holed { radius: 8.0, kept: None }), watch_host::faces::origin(&moved), 0, &Day).len();
     assert!(at_8 < all_records.len(), "far leaf cluster at z=10..12 makes R=24 larger than R=8");
-    let found_m = search_at(&moved)(&leaves.holed(leaves.first(moved.eye)));
-    let (records_m, cut_m) = within(&region, &shapes, found_m, search_at(&moved), &moved, 0, &Day, at_8, &mut leaves);
+    let found_m = search_at(&moved, &leaves.holed(leaves.first(moved.eye)));
+    let (records_m, cut_m) = within(&region, &shapes, found_m, |h| search_at(&moved, h), &moved, 0, &Day, at_8, &mut leaves);
     assert!(records_m.len() <= at_8);
     assert_eq!((cut_m.leaves, cut_m.behind_leaves, cut_m.plants), (8.0, 0, 0), "moving eye shrinks radius down to 8 before dropping through-hole faces: {cut_m:?}");
 }

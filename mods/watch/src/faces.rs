@@ -732,7 +732,7 @@ pub fn within(
         let mut through: Vec<usize> = (0..seen.len()).filter(|&i| !direct.contains(&(seen[i].cell, seen[i].face.side, seen[i].face.rect, seen[i].face.depth))).collect();
         if !through.is_empty() {
             through.sort_by(|&a, &b| seen[b].distance.total_cmp(&seen[a].distance).then_with(|| a.cmp(&b)));
-            let mut drop_n = |k: usize| {
+            let drop_n = |k: usize| {
                 let mut dropped = vec![false; seen.len()];
                 for &i in &through[..k] {
                     dropped[i] = true;
