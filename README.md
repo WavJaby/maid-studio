@@ -10,17 +10,19 @@ It runs on [Horizon](https://github.com/horizon-rust/horizon) (Minecraft: Java E
 
 | Folder | What it is |
 | --- | --- |
-| `mods/maid` | **Maidployee**, a Fabric mod in Java: agents as maids, their desks, screens and talk, the connection to T3 Code. The same jar for plain Fabric and Horizon |
-| `mods/horizon-fabric-bridge` | **HorizonFabricBridge**, a native Horizon mod in Rust: starts a Java VM inside the game and connects the maid mod's and Maidployee's own Java code to Horizon |
+| `mods/maid` | **[Maidployee](https://github.com/WavJaby/maidployee)**, a Fabric mod in Java: agents as maids, their desks, screens and talk, the connection to T3 Code. The same jar for plain Fabric and Horizon |
+| `mods/horizon-fabric-bridge` | **[HorizonFabricBridge](https://github.com/WavJaby/horizon-fabric-bridge)**, a native Horizon mod in Rust: starts a Java VM inside the game and connects the maid mod's and Maidployee's own Java code to Horizon |
 | `mods/wristcraft` | **WristCraft**, a native Horizon mod in Rust: play the same character from a small watch that draws the world itself. |
 | `shaderpacks/studio-light` | **Studio Light**, a Horizon shader pack for the studio: sun shadows aligned to the block pixels, light shafts, glow around lamps |
+
+The first two are submodules: clone with `git clone --recurse-submodules https://github.com/WavJaby/maid-studio`. The forks of Horizon and of the maid mod that it is built with are pointers under `refs`, left out of that clone because they are large: `git submodule update --init --checkout refs/horizon`.
 
 Tests that play the game are the scripts in each mod's `gate` folder. They need a local Horizon build and the player's own game files.
 
 ## Licence
 
-[MIT](LICENSE), except one model file under CC BY-NC-SA 4.0 (non-commercial), named in [NOTICE](NOTICE).
+[MIT](LICENSE). Each submodule has its own licence file; Maidployee holds one model under CC BY-NC-SA 4.0 (non-commercial), named in its NOTICE.
 
-No files of Minecraft are included, and of the maid mod only that one changed model. Everything else is read from the player's own copies.
+No files of Minecraft are included, and of the maid mod only that one changed model, in Maidployee. Everything else is read from the player's own copies.
 
 Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft, and not affiliated with Horizon, T3 Code or Touhou Little Maid. Touhou Project belongs to Team Shanghai Alice.

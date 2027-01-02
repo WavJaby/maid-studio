@@ -1,0 +1,16 @@
+[submodule "mods/maid"]
+	path = mods/maid
+	url = https://github.com/WavJaby/maidployee.git
+[submodule "mods/horizon-fabric-bridge"]
+	path = mods/horizon-fabric-bridge
+	url = https://github.com/WavJaby/horizon-fabric-bridge.git
+[submodule "refs/TouhouLittleMaid-Orihime"]
+	path = refs/TouhouLittleMaid-Orihime
+	url = https://github.com/WavJaby/TouhouLittleMaid-Orihime-26.4.git
+	update = none
+	ignore = all
+[submodule "refs/horizon"]
+	path = refs/horizon
+	url = https://github.com/WavJaby/horizon.git
+	update = none
+	ignore = all
