@@ -263,9 +263,8 @@ pub fn walk(scene: &str, list: &str) {
     place.say(true);
 }
 
-/// Standing places of a dump: `forest` splits them into `among-trees` (leaves overhead) and `forest-edge` (open above, trees within 16 blocks).
-pub fn places(name: &str, scene: &str) {
-    let w = World::read(scene);
+/// The eyes standing on full blocks of a dump, by group.
+pub(crate) fn spots(w: &World, name: &str) -> Vec<(String, Vec<[f64; 3]>)> {
     let kinds = &w.kinds;
     let region = &w.scene.region;
     let forest = name == "forest";
@@ -293,7 +292,13 @@ pub fn places(name: &str, scene: &str) {
         }
     }
     let groups: Vec<(String, Vec<[f64; 3]>)> = if forest { vec![("forest-edge".into(), edge), ("among-trees".into(), trees)] } else { vec![(name.into(), all)] };
-    for (group, spots) in groups {
+    groups
+}
+
+/// Standing places of a dump: `forest` splits them into `among-trees` (leaves overhead) and `forest-edge` (open above, trees within 16 blocks).
+pub fn places(name: &str, scene: &str) {
+    let w = World::read(scene);
+    for (group, spots) in spots(&w, name) {
         let mut place = Place::new(&group);
         const SPOTS: usize = 8;
         let n = SPOTS.min(spots.len());

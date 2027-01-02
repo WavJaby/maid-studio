@@ -7,7 +7,7 @@ use crate::faces::{self, Holed, LIMIT, Leaves, Material, Reach, Record, basis, e
 use crate::report::World;
 use crate::ring_sweep::{eye_of, records_of, write_rec};
 use crate::scene::{Pose, Scene, Sprite};
-use crate::textures::{HOLE, compose};
+use crate::textures::{HOLE, Palette, compose};
 use crate::{set, wire};
 
 const TO_WATCH: u8 = 0;
@@ -26,7 +26,7 @@ const BOX: f64 = 48.0;
 /// Game yaw and pitch of the six faces, in the wire's order (camera.rs#FACES).
 const FACES: [[f32; 2]; 6] = [[-90.0, 0.0], [0.0, 0.0], [90.0, 0.0], [180.0, 0.0], [-90.0, -90.0], [-90.0, 90.0]];
 /// Side of the host's picture of one face.
-const FACE: usize = 172;
+pub(crate) const FACE: usize = 172;
 
 /// Records as the drawer takes them, their textures only holes or not: enough for what is where.
 pub(crate) fn flats(kinds: &Kinds, sprites: &[Sprite], records: &[Record]) -> (Vec<Flat>, Vec<[u8; 256]>) {
@@ -45,12 +45,29 @@ pub(crate) fn flats(kinds: &Kinds, sprites: &[Sprite], records: &[Record]) -> (V
     (flats, textures)
 }
 
+/// Records with their textures in the colours of `palette`.
+pub(crate) fn painted(kinds: &Kinds, sprites: &[Sprite], palette: &Palette, records: &[Record]) -> (Vec<Flat>, Vec<[u8; 256]>) {
+    let (mut ids, mut textures): (HashMap<Material, usize>, Vec<[u8; 256]>) = Default::default();
+    let flats = records
+        .iter()
+        .map(|r| {
+            let id = *ids.entry(r.material).or_insert_with(|| {
+                let t = compose(&kinds.shapes.templates[r.material.template as usize], sprites, r.material.tint);
+                textures.push(t.map(|c| c.map_or(HOLE, |c| palette.index(c))));
+                textures.len() - 1
+            });
+            Flat::read(&r.bytes(0)).with_texture(id)
+        })
+        .collect();
+    (flats, textures)
+}
+
 pub(crate) fn shot(flats: &(Vec<Flat>, Vec<[u8; 256]>), zero: [i32; 3], pose: &Pose, view: (usize, f32), near: f32) -> Picture {
     draw_near(&flats.0, &flats.1, &[[0xffff; 256]; 8], zero, pose, view, near)
 }
 
 /// The ray of pixel `i` of a view, game axes, one block forward.
-fn ray(pose: &Pose, i: usize) -> [f64; 3] {
+pub(crate) fn ray(pose: &Pose, i: usize) -> [f64; 3] {
     let [f, r, u] = basis(pose.yaw, pose.pitch);
     let (half, tan) = (SIDE as f32 / 2.0, HALF.to_radians().tan());
     let (x, y) = ((i % SIDE) as f32 + 0.5, (i / SIDE) as f32 + 0.5);
@@ -59,7 +76,7 @@ fn ray(pose: &Pose, i: usize) -> [f64; 3] {
 }
 
 /// Where the ray of a pixel ends, blocks; None: sky.
-fn point(picture: &Picture, pose: &Pose, i: usize) -> Option<[f64; 3]> {
+pub(crate) fn point(picture: &Picture, pose: &Pose, i: usize) -> Option<[f64; 3]> {
     let t = f64::from(picture.depth[i]) / 16.0;
     t.is_finite().then(|| {
         let d = ray(pose, i);
@@ -67,7 +84,7 @@ fn point(picture: &Picture, pose: &Pose, i: usize) -> Option<[f64; 3]> {
     })
 }
 
-fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
 
@@ -225,7 +242,7 @@ pub fn behind(input: &str, scene: &str, csv: &str, every: usize) {
 }
 
 /// The face of the sky cube a direction falls on.
-fn face_of(d: [f64; 3]) -> usize {
+pub(crate) fn face_of(d: [f64; 3]) -> usize {
     let [x, y, z] = d;
     if y.abs() >= x.abs() && y.abs() >= z.abs() {
         if y > 0.0 { 4 } else { 5 }
@@ -244,23 +261,29 @@ fn sky_direction(eye: [f64; 3], r: [f64; 3], at: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| eye[i] + r[i] * t - at[i])
 }
 
-fn face_pose(face: usize, eye: [f64; 3]) -> Pose {
+pub(crate) fn face_pose(face: usize, eye: [f64; 3]) -> Pose {
     Pose { eye, yaw: FACES[face][0], pitch: FACES[face][1] }
 }
 
 /// What a picture face shows in direction `d` from its eye: the point and its record's light level.
 fn seen_at(picture: &Picture, light: &[u8], face: usize, at: [f64; 3], d: [f64; 3]) -> Option<([f64; 3], u8)> {
-    let [f, r, u] = basis(FACES[face][0], FACES[face][1]).map(|v| v.map(f64::from));
-    let dot = |a: [f64; 3]| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
-    let ahead = dot(f);
-    let cell = |v: f64| (((v + 1.0) * 0.5 * FACE as f64) as usize).min(FACE - 1);
-    let i = cell(-dot(u) / ahead) * FACE + cell(dot(r) / ahead);
+    let f = basis(FACES[face][0], FACES[face][1])[0].map(f64::from);
+    let ahead = f[0] * d[0] + f[1] * d[1] + f[2] * d[2];
+    let i = texel_of(face, d);
     let t = f64::from(picture.depth[i]) / 16.0;
     t.is_finite().then(|| (std::array::from_fn(|k| at[k] + d[k] / ahead * t), light[picture.hit[i].0 as usize]))
 }
 
+/// The pixel of a face picture in direction `d` from its eye.
+pub(crate) fn texel_of(face: usize, d: [f64; 3]) -> usize {
+    let [f, r, u] = basis(FACES[face][0], FACES[face][1]).map(|v| v.map(f64::from));
+    let dot = |a: [f64; 3]| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+    let cell = |v: f64| (((v + 1.0) * 0.5 * FACE as f64) as usize).min(FACE - 1);
+    cell(-dot(u) / dot(f)) * FACE + cell(dot(r) / dot(f))
+}
+
 /// A surface shown where another one is: within 2 blocks, or a tenth of its distance from the eye.
-fn right(shown: Option<[f64; 3]>, truth: Option<[f64; 3]>, eye: [f64; 3]) -> bool {
+pub(crate) fn right(shown: Option<[f64; 3]>, truth: Option<[f64; 3]>, eye: [f64; 3]) -> bool {
     match (shown, truth) {
         (None, None) => true,
         (Some(a), Some(b)) => apart(a, b) <= f64::max(2.0, 0.1 * apart(b, eye)),
@@ -499,19 +522,7 @@ pub fn fit(dir: &str, scene: &str, csv: &str) {
         let (records, _) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
         let (marked, plain): (Vec<Record>, Vec<Record>) = records.iter().partition(|r| r.blend != 0);
         let draw = |records: &[Record]| {
-            let mut ids: HashMap<Material, usize> = HashMap::new();
-            let mut textures = Vec::new();
-            let flats: Vec<Flat> = records
-                .iter()
-                .map(|r| {
-                    let id = *ids.entry(r.material).or_insert_with(|| {
-                        let t = compose(&kinds.shapes.templates[r.material.template as usize], &w.scene.sprites, r.material.tint);
-                        textures.push(t.map(|c| c.map_or(HOLE, |c| palette.index(c))));
-                        textures.len() - 1
-                    });
-                    Flat::read(&r.bytes(0)).with_texture(id)
-                })
-                .collect();
+            let (flats, textures) = painted(kinds, &w.scene.sprites, &palette, records);
             draw_near(&flats, &textures, &levels, zero, &pose, (SIDE, HALF), 0.0)
         };
         let (front, back) = (draw(&marked), draw(&plain));

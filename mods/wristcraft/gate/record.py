@@ -246,6 +246,40 @@ def seams(faces):
     return float(np.mean(across) / max(np.mean(inside), 1e-9))
 
 
+def one_eye(all_):
+    """(eye, jpeg) by face at the newest moment all six faces on the watch were seen from one eye point; None: never."""
+    watch, six = Watch(), None
+    for _, kind, body in all_:
+        if watch.take(kind, body) and len(watch.shown) == 6 and all(apart(watch.shown[0][0], watch.shown[f][0]) <= SAME for f in range(6)):
+            six = dict(watch.shown)
+    return six
+
+
+def recut(path, out, near):
+    """The recapture list (probe `recapture`) of a session's six faces, without a near plane and with it `near` blocks ahead: OUT/list.txt."""
+    six = one_eye(records(path))
+    if not six:
+        return "BAD never six faces of one eye point"
+    with open(f"{out}/list.txt", "w", newline="\n") as to:
+        for f, (eye, jpeg) in six.items():
+            open(f"{out}/session{f}.jpg", "wb").write(jpeg)
+            for name, n in (("whole", 0), ("near", near)):
+                print(*eye, f, n, f"{out}/{name}{f}.jpg", file=to)
+    return "OK"
+
+
+def closer(out):
+    """Which recaptured face each of the session's is closer to, over the faces where the near plane shows (side and down faces near terrain always has)."""
+    import numpy as np
+    from PIL import Image
+
+    load = lambda name: np.asarray(Image.open(f"{out}/{name}.jpg").convert("RGB"), dtype=float)
+    apart_ = {f: [float(np.abs(load(f"session{f}") - load(f"{name}{f}")).mean()) for name in ("whole", "near")] for f in range(6)}
+    # face 5 looks down at the ground the player stands on: the cube always takes it
+    cut = sum(near < whole for whole, near in apart_.values())
+    return f"down={int(apart_[5][1] < apart_[5][0])} faces_closer_to_near={cut} apart_whole/near={';'.join(f'{f}:{w:.1f}/{n:.1f}' for f, (w, n) in apart_.items())}"
+
+
 def cube(path, out, broken=None):
     import io
 
@@ -253,13 +287,10 @@ def cube(path, out, broken=None):
     from PIL import Image
 
     all_ = list(records(path))
-    # the newest moment all six faces on the watch were seen from one eye point
-    watch, six = Watch(), None
-    for _, kind, body in all_:
-        if watch.take(kind, body) and len(watch.shown) == 6 and all(apart(watch.shown[0][0], watch.shown[f][0]) <= SAME for f in range(6)):
-            six = {f: watch.shown[f][1] for f in range(6)}
+    six = one_eye(all_)
     if not six:
         return "BAD never six faces of one eye point"
+    six = {f: jpeg for f, (_, jpeg) in six.items()}
     images = {f: Image.open(io.BytesIO(j)).convert("RGB") for f, j in six.items()}
     for f, j in six.items():
         open(f"{out}/face{f}.jpg", "wb").write(j)
@@ -327,4 +358,4 @@ def stop(path):
 
 
 if __name__ == "__main__":
-    print({"first": first, "walk": walk, "cube": cube, "over": over, "follow": follow, "stop": stop}[sys.argv[1]](*sys.argv[2:]))
+    print({"first": first, "walk": walk, "cube": cube, "recut": recut, "closer": closer, "over": over, "follow": follow, "stop": stop}[sys.argv[1]](*sys.argv[2:]))
