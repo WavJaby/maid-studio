@@ -1,8 +1,11 @@
 //! W2p measurements over recorded walks and dense-forest turns on the spot.
 use crate::candidates::{Kinds, part};
-use crate::faces::{Holed, LEAF_RADII, LIMIT, Leaves, Seen, within};
+use crate::draw::{Flat, draw_near};
+use crate::faces::{Cut, Holed, LEAF_RADII, LIMIT, Leaves, Record, Seen, merge, origin, within};
 use crate::report::{Tally, World, timed};
 use crate::scene::{Pose, Region};
+use crate::water::{HALF, SIDE, flats, shot};
+use std::collections::HashSet;
 use std::time::Instant;
 
 /// Whether any leaf block within 8 blocks of `pose.eye` is drawn solid in `seen` (or shut by `holed`).
@@ -22,9 +25,38 @@ fn eye_dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
+fn leaf_templates(kinds: &Kinds) -> HashSet<u32> {
+    kinds.shapes.models.iter().filter(|m| m.leaves).flat_map(|m| m.faces.iter().map(|f| f.template)).collect()
+}
+
+/// Pixels looking through a holed leaf (`set`) that had a face behind it in `uncut` and lost it (sky or farther face in `set`).
+fn lost_behind_holes(w: &World, leaf_tpls: &HashSet<u32>, region: &Region, dark: u8, paint: &impl crate::faces::Paint, pose: &Pose, records: &[Record]) -> usize {
+    let leaf_flats: Vec<Flat> = records
+        .iter()
+        .filter(|r| r.holes && leaf_tpls.contains(&r.material.template))
+        .map(|r| {
+            let mut b = r.bytes(0);
+            b[6] &= !8;
+            Flat::read(&b)
+        })
+        .collect();
+    if leaf_flats.is_empty() {
+        return 0;
+    }
+    let zero = origin(pose);
+    let uncut = merge(region, &w.kinds.seen(region, pose, &Holed::ALL), zero, dark, paint);
+    let front = draw_near(&leaf_flats, &[[1u8; 256]], &[[0xffff; 256]; 8], zero, pose, (SIDE, HALF), 0.0);
+    let set_pic = shot(&flats(&w.kinds, &w.scene.sprites, records), zero, pose, (SIDE, HALF), 0.0);
+    let uncut_pic = shot(&flats(&w.kinds, &w.scene.sprites, &uncut), zero, pose, (SIDE, HALF), 0.0);
+    (0..SIDE * SIDE)
+        .filter(|&i| front.depth[i].is_finite() && front.depth[i] + 0.5 < uncut_pic.depth[i] && set_pic.depth[i] > uncut_pic.depth[i] + 0.5)
+        .count()
+}
+
 /// Evaluates a sequence of poses with `Leaves` + `within`.
 pub fn eval_poses(w: &World, label: &str, poses: &[Pose], print_rows: bool) {
     let kinds = &w.kinds;
+    let leaf_tpls = leaf_templates(kinds);
     let mut leaves = Leaves::default();
     let mut tally = Tally::default();
     let mut prev_r: Option<f32> = None;
@@ -44,7 +76,7 @@ pub fn eval_poses(w: &World, label: &str, poses: &[Pose], print_rows: bool) {
             timed(&mut ms, || kinds.seen(&place.region, pose, holed))
         };
         let t0 = Instant::now();
-        let found = search(&had.holed(had.first()));
+        let found = search(&had.holed(had.first(pose.eye)));
         let (records, cut) = within(&place.region, &kinds.shapes, found, &mut search, pose, place.dark, &place, LIMIT, &mut leaves);
         let set_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
@@ -72,15 +104,17 @@ pub fn eval_poses(w: &World, label: &str, poses: &[Pose], print_rows: bool) {
             }
         }
         tally.sets += 1;
+        let lost_holes = if cut == Cut::default() { 0 } else { lost_behind_holes(w, &leaf_tpls, &place.region, place.dark, &place, pose, &records) };
         tally.put("records", false, records.len() as f64);
         tally.put("R", true, f64::from(cut.leaves));
         tally.put("searches", false, searches as f64);
         tally.put("search_ms", false, ms);
         tally.put("set_ms", false, set_ms);
+        tally.put("lost_hole_px", false, lost_holes as f64);
         r_sum += f64::from(cut.leaves);
         if print_rows || is_step0 || is_solid8 || (turning_only && prev_r.is_some_and(|pr| pr != cut.leaves)) {
             println!(
-                "ROW {label} {i} eye={:.2},{:.2},{:.2} yaw={:.1} pitch={:.1} R={} records={} searches={searches} ms={ms:.1} step0={is_step0} solid8={is_solid8} moved={:.4}",
+                "ROW {label} {i} eye={:.2},{:.2},{:.2} yaw={:.1} pitch={:.1} R={} records={} searches={searches} ms={ms:.1} step0={is_step0} solid8={is_solid8} lost_hole_px={lost_holes} moved={:.4}",
                 pose.eye[0], pose.eye[1], pose.eye[2], pose.yaw, pose.pitch, cut.leaves, records.len(), moved.unwrap_or(0.0)
             );
         }

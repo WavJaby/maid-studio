@@ -19,8 +19,8 @@ fn look_of(body: &[u8]) -> (f32, f32) {
     ((at(43) - 90.0 + 180.0).rem_euclid(360.0) - 180.0, -at(45))
 }
 
-const SIDE: usize = 240;
-const HALF: f32 = 35.0;
+pub(crate) const SIDE: usize = 240;
+pub(crate) const HALF: f32 = 35.0;
 /// The watch's sky box: half side about the picture's eye, blocks (vox_raster.c#vox_background_cube).
 const BOX: f64 = 48.0;
 /// Game yaw and pitch of the six faces, in the wire's order (camera.rs#FACES).
@@ -29,7 +29,7 @@ const FACES: [[f32; 2]; 6] = [[-90.0, 0.0], [0.0, 0.0], [90.0, 0.0], [180.0, 0.0
 const FACE: usize = 172;
 
 /// Records as the drawer takes them, their textures only holes or not: enough for what is where.
-fn flats(kinds: &Kinds, sprites: &[Sprite], records: &[Record]) -> (Vec<Flat>, Vec<[u8; 256]>) {
+pub(crate) fn flats(kinds: &Kinds, sprites: &[Sprite], records: &[Record]) -> (Vec<Flat>, Vec<[u8; 256]>) {
     let (mut ids, mut textures) = (HashMap::new(), Vec::new());
     let flats = records
         .iter()
@@ -45,7 +45,7 @@ fn flats(kinds: &Kinds, sprites: &[Sprite], records: &[Record]) -> (Vec<Flat>, V
     (flats, textures)
 }
 
-fn shot(flats: &(Vec<Flat>, Vec<[u8; 256]>), zero: [i32; 3], pose: &Pose, view: (usize, f32), near: f32) -> Picture {
+pub(crate) fn shot(flats: &(Vec<Flat>, Vec<[u8; 256]>), zero: [i32; 3], pose: &Pose, view: (usize, f32), near: f32) -> Picture {
     draw_near(&flats.0, &flats.1, &[[0xffff; 256]; 8], zero, pose, view, near)
 }
 
@@ -161,7 +161,7 @@ pub fn behind(input: &str, scene: &str, csv: &str, every: usize) {
         let place = part(&w.scene, pose.eye);
         let zero = origin(&pose);
         let search = |holed: &Holed| kinds.seen(&place.region, &pose, holed);
-        let found = search(&leaves.holed(leaves.first()));
+        let found = search(&leaves.holed(leaves.first(pose.eye)));
         let (set, _) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
         n += 1;
         if (n - 1) % every != 0 {
@@ -495,7 +495,7 @@ pub fn fit(dir: &str, scene: &str, csv: &str) {
         let zero = origin(&pose);
         let search = |holed: &Holed| kinds.seen(&place.region, &pose, holed);
         let mut leaves = Leaves::default();
-        let found = search(&leaves.holed(leaves.first()));
+        let found = search(&leaves.holed(leaves.first(pose.eye)));
         let (records, _) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
         let (marked, plain): (Vec<Record>, Vec<Record>) = records.iter().partition(|r| r.blend != 0);
         let draw = |records: &[Record]| {

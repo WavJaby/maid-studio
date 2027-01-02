@@ -16,8 +16,10 @@ pub const NEAR_RADIUS: f32 = 16.0;
 pub const REACH: i32 = RADIUS as i32 + 2;
 /// Records in a set at most.
 pub const LIMIT: usize = 1500;
-/// Radii within which leaves may keep their holes, blocks: none, then ever farther, the last all of them.
-pub const LEAF_RADII: [f32; 5] = [0.0, 8.0, 12.0, 16.0, RADIUS];
+/// Radii within which leaves may keep their holes, blocks: always at least 8, then ever farther, the last all of them.
+pub const LEAF_RADII: [f32; 4] = [8.0, 12.0, 16.0, RADIUS];
+/// Distance the eye must move before the leaf radius may change; turning alone keeps `eye` at 0.0 in the walks and turns (smallest walk step 0.032).
+pub const MOVE: f64 = 1e-6;
 /// A leaf that had holes keeps them this far past the radius, so that an eye moving to and fro does not flip it.
 const MARGIN: f32 = 1.0;
 /// Records a larger radius must leave free before it is taken. Over w2g's walk (240 sets, gate/w2h.sh) spare 0/25/50/100/150/200/300 changes the radius
@@ -62,8 +64,10 @@ pub const LEVELS: [f32; 8] = [1.0, 0.8, 0.6, 0.5, 0.36, 0.25, 0.16, 0.08];
 /// What of the scene is left out to stay within the limit, in the order it is tried.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cut {
-    /// Leaves within this of the eye have holes, farther ones are solid: `RADIUS` when all have them, 0 when none.
+    /// Leaves within this of the eye have holes, farther ones are solid: `RADIUS` when all have them, at least 8.
     pub leaves: f32,
+    /// Faces seen only through leaf holes left out, farthest first.
+    pub behind_leaves: usize,
     pub plants: usize,
     /// The radius after the cut, `RADIUS` when whole.
     pub radius: f32,
@@ -74,7 +78,7 @@ pub struct Cut {
 /// Nothing left out.
 impl Default for Cut {
     fn default() -> Self {
-        Self { leaves: RADIUS, plants: 0, radius: RADIUS, records: 0 }
+        Self { leaves: RADIUS, behind_leaves: 0, plants: 0, radius: RADIUS, records: 0 }
     }
 }
 
@@ -168,19 +172,21 @@ impl Holed<'_> {
     }
 }
 
-/// The leaf radius of a run of sets and what damps its changes: down at once when a set does not fit, up a step a set and only with `spare` records left.
+/// The leaf radius of a run of sets and what damps its changes: fixed while only turning, else down at once when a set does not fit and up a step a set only with `spare` records left.
 #[derive(Clone, Debug)]
 pub struct Leaves {
     pub spare: usize,
     /// Of `LEAF_RADII`, the last set's.
     step: usize,
+    /// Eye where the radius could last change; `None` before the first set.
+    eye: Option<[f64; 3]>,
     /// Blocks whose leaves had holes in the last set.
     holed: HashSet<[i32; 3]>,
 }
 
 impl Default for Leaves {
     fn default() -> Self {
-        Self { spare: SPARE, step: LEAF_RADII.len() - 1, holed: HashSet::new() }
+        Self { spare: SPARE, step: LEAF_RADII.len() - 1, eye: None, holed: HashSet::new() }
     }
 }
 
@@ -190,15 +196,24 @@ impl Leaves {
         Holed { radius: LEAF_RADII[step], kept: Some(&self.holed) }
     }
 
-    /// The step to search first, one above the last set's. A smaller radius only hides more, so this search's faces hold those of every step the set
-    /// may take, and the light and colours asked for them serve whichever it takes.
-    pub fn first(&self) -> usize {
-        (self.step + 1).min(LEAF_RADII.len() - 1)
+    fn moved(&self, eye: [f64; 3]) -> bool {
+        self.eye.is_none_or(|e| {
+            let d = [eye[0] - e[0], eye[1] - e[1], eye[2] - e[2]];
+            d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > MOVE * MOVE
+        })
     }
 
-    /// The step for the next set; `records(i)` = its records under `LEAF_RADII[i]`.
-    pub fn choose(&self, limit: usize, mut records: impl FnMut(usize) -> usize) -> usize {
-        let up = self.first();
+    /// The step to search first: held while only turning, else one above the last set's so one search holds every step the set may take.
+    pub fn first(&self, eye: [f64; 3]) -> usize {
+        if self.moved(eye) { (self.step + 1).min(LEAF_RADII.len() - 1) } else { self.step }
+    }
+
+    /// The step for the next set; `records(i)` = its records under `LEAF_RADII[i]`. Held at `self.step` unless the eye moved past `MOVE`.
+    pub fn choose(&self, limit: usize, eye: [f64; 3], mut records: impl FnMut(usize) -> usize) -> usize {
+        if !self.moved(eye) {
+            return self.step;
+        }
+        let up = self.first(eye);
         if up > self.step && records(up) + self.spare <= limit {
             return up;
         }
@@ -207,6 +222,9 @@ impl Leaves {
 
     /// Takes `step` for the set just made.
     pub fn take(&mut self, step: usize, region: &Region, shapes: &Shapes, eye: [f64; 3]) {
+        if self.moved(eye) {
+            self.eye = Some(eye);
+        }
         let holed = self.holed(step);
         let now = (0..region.cells.len())
             .filter(|&i| shapes.models.get(region.cells[i] as usize).is_some_and(|m| m.leaves))
@@ -678,7 +696,7 @@ fn join(mut rects: Vec<[i32; 4]>) -> Vec<[i32; 4]> {
     if a.len() <= b.len() { a } else { b }
 }
 
-/// The set within `limit` records: whole if it fits, else cut in the order of `Cut`. `found` are the faces `search` gives for `leaves.first()`;
+/// The set within `limit` records: whole if it fits, else cut in the order of `Cut`. `found` are the faces `search` gives for `leaves.first(pose.eye)`;
 /// `leaves` takes the radius the set took.
 #[allow(clippy::too_many_arguments)]
 pub fn within(
@@ -695,7 +713,7 @@ pub fn within(
     let Limit { solid, all: limit } = limit.into();
     let zero = origin(pose);
     let mut made: [Option<(Vec<Seen>, Vec<Record>)>; LEAF_RADII.len()] = Default::default();
-    let mut found = Some((leaves.first(), found));
+    let mut found = Some((leaves.first(pose.eye), found));
     let mut make = |i: usize, made: &mut [Option<(Vec<Seen>, Vec<Record>)>; LEAF_RADII.len()]| {
         if made[i].is_none() {
             let seen = found.take_if(|f| f.0 == i).map_or_else(|| search(&leaves.holed(i)), |f| f.1);
@@ -704,11 +722,46 @@ pub fn within(
         }
         made[i].as_ref().map_or(0, |m| m.1.len())
     };
-    let step = leaves.choose(solid.min(limit), |i| make(i, &mut made));
+    let step = leaves.choose(solid.min(limit), pose.eye, |i| make(i, &mut made));
     make(step, &mut made);
     let (mut seen, mut records) = made[step].take().unwrap_or_default();
     leaves.take(step, region, shapes, pose.eye);
     let mut cut = Cut { leaves: LEAF_RADII[step], ..Cut::default() };
+    if records.len() > limit && region.cells.iter().any(|&c| shapes.models.get(c as usize).is_some_and(|m| m.leaves)) {
+        let direct: HashSet<(u32, u8, [i32; 4], i32)> = search(&Holed::NONE).into_iter().map(|s| (s.cell, s.face.side, s.face.rect, s.face.depth)).collect();
+        let mut through: Vec<usize> = (0..seen.len()).filter(|&i| !direct.contains(&(seen[i].cell, seen[i].face.side, seen[i].face.rect, seen[i].face.depth))).collect();
+        if !through.is_empty() {
+            through.sort_by(|&a, &b| seen[b].distance.total_cmp(&seen[a].distance).then_with(|| a.cmp(&b)));
+            let mut drop_n = |k: usize| {
+                let mut dropped = vec![false; seen.len()];
+                for &i in &through[..k] {
+                    dropped[i] = true;
+                }
+                let kept: Vec<Seen> = seen.iter().enumerate().filter(|&(i, _)| !dropped[i]).map(|(_, &s)| s).collect();
+                let recs = merge(region, &kept, zero, dark, paint);
+                (kept, recs)
+            };
+            let mut best = drop_n(through.len());
+            if best.1.len() > limit {
+                cut.behind_leaves = through.len();
+                (seen, records) = best;
+            } else {
+                let (mut lo, mut hi) = (1, through.len());
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    let trial = drop_n(mid);
+                    if trial.1.len() <= limit {
+                        best = trial;
+                        hi = mid;
+                    } else {
+                        lo = mid + 1;
+                    }
+                }
+                cut.behind_leaves = hi;
+                (seen, records) = best;
+            }
+        }
+    }
     if records.len() > limit {
         // plants are never merged: each left out is one record less
         let over = records.len() - limit;

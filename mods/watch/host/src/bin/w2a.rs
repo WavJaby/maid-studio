@@ -106,7 +106,7 @@ fn report(path: &str, place: &Place, first: &Palette, drop: usize) {
         (faces::merge(&view.region, &seen, set.origin, view.dark, &place.scene), place.whole(&holed))
     };
     let (solid, closed) = under(0.0);
-    let (near, mixed) = under(faces::LEAF_RADII[1]);
+    let (near, mixed) = under(faces::LEAF_RADII[0]);
     let (open, sent_truth) = (place.whole(&Holed::ALL), place.whole(&Holed { radius: set.cut.leaves, kept: None }));
     let cases = [("uncut", place.loose(&keep(&all.records)), &open), ("uncut-solid", place.loose(&keep(&solid)), &closed), ("uncut-near", place.loose(&keep(&near)), &mixed), ("sent", (sent, slots), &sent_truth)];
     // spread over the eyes a step reaches, each with another turn

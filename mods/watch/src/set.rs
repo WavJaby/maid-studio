@@ -26,7 +26,7 @@ pub struct Found {
 /// The search `finish` starts from, under the widest leaf radius the set may take.
 pub fn find(view: &View, leaves: &Leaves) -> Found {
     let start = Instant::now();
-    let seen = faces::visible(&view.region, &view.shapes, &view.pose, &leaves.holed(leaves.first()));
+    let seen = faces::visible(&view.region, &view.shapes, &view.pose, &leaves.holed(leaves.first(view.pose.eye)));
     Found { seen, ms: ms(start) }
 }
 

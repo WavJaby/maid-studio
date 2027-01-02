@@ -26,7 +26,7 @@ fn shape(outer: f32, rule: Rule, threshold: usize) -> Shape {
 /// The mod's own set after `leaves`' past, and its cut.
 fn near(kinds: &Kinds, place: &Scene, pose: &Pose, leaves: &mut Leaves) -> (Vec<Record>, Cut) {
     let search = |holed: &Holed| kinds.seen(&place.region, pose, holed);
-    let found = search(&leaves.holed(leaves.first()));
+    let found = search(&leaves.holed(leaves.first(pose.eye)));
     within(&place.region, &kinds.shapes, found, search, pose, place.dark, place, LIMIT, leaves)
 }
 
@@ -731,7 +731,7 @@ pub fn river(scene: &str, out: &str) {
         let place = part(&w.scene, pose.eye);
         let zero = origin(pose);
         let search = |holed: &Holed| kinds.seen(&place.region, pose, holed);
-        let found = search(&leaves.holed(leaves.first()));
+        let found = search(&leaves.holed(leaves.first(pose.eye)));
         let (records, _) = within(&place.region, &kinds.shapes, found, search, pose, place.dark, &place, LIMIT, &mut leaves);
         let assigned = slots.assign(records.iter().map(|r| r.material), |m: Material| {
             compose(&kinds.shapes.templates[m.template as usize], &w.scene.sprites, m.tint).map(|t| t.map_or(HOLE, |c| palette.index(c)))

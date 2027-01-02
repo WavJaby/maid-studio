@@ -51,7 +51,7 @@ fn step(w: &World, run: &mut Run, place: &Scene, pose: &Pose, index: usize) -> V
         timed(&mut ms, || kinds.seen(&place.region, pose, holed))
     };
     let start = Instant::now();
-    let found = search(&had.holed(had.first()));
+    let found = search(&had.holed(had.first(pose.eye)));
     let (records, cut) = within(&place.region, &kinds.shapes, found, &mut search, pose, place.dark, place, LIMIT, &mut run.leaves);
     let set_ms = start.elapsed().as_secs_f64() * 1000.0;
     // the chosen search once more, untimed: its leaves, and what it misses against all faces

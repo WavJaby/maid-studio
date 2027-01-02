@@ -124,8 +124,9 @@ fn leaves_show_what_is_behind_until_they_are_solid() {
 
 #[test]
 fn the_leaf_radius_steps_down_at_once_and_up_a_step_with_room() {
-    assert_eq!(LEAF_RADII, [0.0, 8.0, 12.0, 16.0, 24.0]);
+    assert_eq!(LEAF_RADII, [8.0, 12.0, 16.0, 24.0]);
     let (region, shapes, pose) = place(|_| AIR);
+    let moved = [pose.eye[0] + 1.0, pose.eye[1], pose.eye[2]];
     let after = |step| {
         let mut leaves = Leaves::default();
         leaves.spare = 100;
@@ -135,16 +136,16 @@ fn the_leaf_radius_steps_down_at_once_and_up_a_step_with_room() {
     let mut first = Leaves::default();
     first.spare = 100;
     // first set: the largest that fits
-    assert_eq!(first.choose(1000, |i| [100, 200, 300, 900, 1100][i]), 3);
+    assert_eq!(first.choose(1000, pose.eye, |i| [200, 300, 900, 1100][i]), 2);
     // still fits, and the next would fit but leaves no room
-    assert_eq!(after(3).choose(1000, |i| [100, 200, 300, 990, 950][i]), 3);
-    assert_eq!(after(3).choose(1000, |i| [100, 200, 300, 990, 900][i]), 4);
+    assert_eq!(after(2).choose(1000, moved, |i| [200, 300, 990, 950][i]), 2);
+    assert_eq!(after(2).choose(1000, moved, |i| [200, 300, 990, 900][i]), 3);
     // one step a set, however much room
-    assert_eq!(after(1).choose(1000, |_| 100), 2);
+    assert_eq!(after(0).choose(1000, moved, |_| 100), 1);
     // it does not fit: down at once
-    assert_eq!(after(4).choose(1000, |i| [100, 200, 1001, 1002, 1003][i]), 1);
-    // nothing fits: all solid
-    assert_eq!(after(2).choose(1000, |_| 2000), 0);
+    assert_eq!(after(3).choose(1000, moved, |i| [200, 1001, 1002, 1003][i]), 0);
+    // nothing fits: stays at 8 blocks
+    assert_eq!(after(1).choose(1000, moved, |_| 2000), 0);
 }
 
 #[test]
@@ -153,10 +154,10 @@ fn a_leaf_that_had_holes_keeps_them_a_block_past_the_radius() {
     let (region, shapes, pose) = place(|p| if p == [0, 0, 8] { LEAVES } else { AIR });
     let mut leaves = Leaves::default();
     assert!(!Holed { radius: 8.0, kept: None }.holds([0, 0, 8], 8.5));
-    leaves.take(4, &region, &shapes, pose.eye);
-    assert!(leaves.holed(1).holds([0, 0, 8], 8.5));
-    assert!(!leaves.holed(1).holds([0, 0, 8], 9.5) && !leaves.holed(1).holds([0, 1, 8], 8.5));
-    assert!(!leaves.holed(0).holds([0, 0, 8], 0.5), "radius 0 is all solid");
+    leaves.take(3, &region, &shapes, pose.eye);
+    assert!(leaves.holed(0).holds([0, 0, 8], 8.5));
+    assert!(!leaves.holed(0).holds([0, 0, 8], 9.5) && !leaves.holed(0).holds([0, 1, 8], 8.5));
+    assert!(!Holed::NONE.holds([0, 0, 8], 0.5), "radius 0 is all solid");
 }
 
 #[test]
@@ -280,9 +281,9 @@ fn the_limit_takes_plants_first_and_holds() {
     let plants = open.iter().filter(|s| s.plant).count();
     let limit = whole.len() - plants / 2;
     let (records, cut) = cut_to(Limit { solid: whole.len() - 1, all: usize::MAX });
-    assert_eq!((records.len(), cut.leaves, cut.plants, cut.records), (whole.len(), 0.0, 0, 0), "the threshold only turns leaves solid");
+    assert_eq!((records.len(), cut.leaves, cut.plants, cut.records), (whole.len(), 8.0, 0, 0), "the threshold only turns leaves solid");
     let (records, cut) = cut_to(limit.into());
-    assert!(records.len() <= limit && cut.leaves == 0.0 && cut.plants >= plants / 2 && cut.radius == 24.0 && cut.records == 0);
+    assert!(records.len() <= limit && cut.leaves == 8.0 && cut.plants >= plants / 2 && cut.radius == 24.0 && cut.records == 0);
     let (records, cut) = cut_to(1.into());
     assert!(records.len() == 1 && cut.plants == plants && cut.radius == 16.0 && cut.records > 0);
 }
@@ -476,4 +477,117 @@ fn palette_spread_tints_keeps_rare_hues_among_many_greens() {
     let got = pal.colours[pal.index(target) as usize];
     let err: i32 = (0..3).map(|k| (i32::from(got[k]) - i32::from(target[k])).abs()).sum();
     assert!(err <= 15, "water colour missed: target={target:?} got={got:?} L1_sum={err}");
+}
+
+#[test]
+fn leaves_within_eight_blocks_keep_holes_even_over_limit() {
+    // Near leaf at z=4 (3.5 blocks) plus many stone blocks behind/around so even step 0 exceeds limit.
+    let (region, shapes, pose) = place(|[x, y, z]| {
+        if [x, y, z] == [0, 0, 4] {
+            LEAVES
+        } else if y == -1 && (6..=16).contains(&z) && (-6..=6).contains(&x) && (x + z) % 2 == 0 {
+            PLANT
+        } else if y == -2 && (2..=18).contains(&z) && (-6..=6).contains(&x) {
+            STONE
+        } else {
+            AIR
+        }
+    });
+    let search = |h: &Holed| visible(&region, &shapes, &pose, h);
+    let mut leaves = Leaves::default();
+    let found = search(&leaves.holed(leaves.first(pose.eye)));
+    let (records, cut) = within(&region, &shapes, found, search, &pose, 0, &Day, 20, &mut leaves);
+    assert!(LEAF_RADII[0] >= 8.0);
+    assert_eq!(cut.leaves, 8.0, "near leaf radius never drops below 8: {cut:?}");
+    assert!(records.len() <= 20);
+    assert!(records.iter().any(|r| r.holes && r.direction < 6), "near leaf at z=4 keeps holes: {records:?}");
+}
+
+#[test]
+fn leaf_radius_stays_fixed_while_only_turning() {
+    // Looking +z: sparse (fits at 24); looking -z: leaf wall at z=-10 (> 8 blocks) hiding dense plants at z=-12.
+    let (region, shapes, pose) = place(|[x, y, z]| {
+        if z == 4 && x == 0 && y == 0 {
+            LEAVES
+        } else if z == -10 && (-4..=4).contains(&x) && (-2..=2).contains(&y) {
+            LEAVES
+        } else if z == -12 && (-4..=4).contains(&x) && (-2..=2).contains(&y) {
+            PLANT
+        } else {
+            AIR
+        }
+    });
+    let search_at = |p: &Pose| move |h: &Holed| visible(&region, &shapes, p, h);
+    let mut leaves = Leaves::default();
+    let found0 = search_at(&pose)(&leaves.holed(leaves.first(pose.eye)));
+    let (_, cut0) = within(&region, &shapes, found0, search_at(&pose), &pose, 0, &Day, 60, &mut leaves);
+    assert_eq!(cut0.leaves, 24.0);
+
+    // Turn 180 deg at the exact same eye: radius stays 24.0 despite exceeding 60 uncut records.
+    let turned = Pose { yaw: 180.0, ..pose };
+    let found1 = search_at(&turned)(&leaves.holed(leaves.first(turned.eye)));
+    let (records1, cut1) = within(&region, &shapes, found1, search_at(&turned), &turned, 0, &Day, 60, &mut leaves);
+    assert!(records1.len() <= 60);
+    assert_eq!(cut1.leaves, 24.0, "turning alone must not drop leaf radius: {cut1:?}");
+
+    // Move the eye: now radius drops down to 8.0 so z=-10 turns solid and hides z=-12.
+    let moved = Pose { eye: [pose.eye[0], pose.eye[1], pose.eye[2] - 0.5], ..turned };
+    let found2 = search_at(&moved)(&leaves.holed(leaves.first(moved.eye)));
+    let (records2, cut2) = within(&region, &shapes, found2, search_at(&moved), &moved, 0, &Day, 60, &mut leaves);
+    assert!(records2.len() <= 60);
+    assert_eq!(cut2.leaves, 8.0, "moving eye allows radius drop: {cut2:?}");
+
+    // Turn back to +z without moving: radius stays locked at 8.0 even with plenty of spare records.
+    let back = Pose { yaw: 0.0, ..moved };
+    let found3 = search_at(&back)(&leaves.holed(leaves.first(back.eye)));
+    let (_, cut3) = within(&region, &shapes, found3, search_at(&back), &back, 0, &Day, 60, &mut leaves);
+    assert_eq!(cut3.leaves, 8.0, "turning alone must not step leaf radius up: {cut3:?}");
+}
+
+#[test]
+fn over_limit_drops_faces_seen_only_through_leaf_holes_farthest_first() {
+    // Leaf wall at z=4 (<= 8 blocks) hides stone at z=6 (near) and z=18 (far) plus mid leaves at z=10..12 (> 8 blocks).
+    let (region, shapes, pose) = place(|[x, y, z]| {
+        if z == 4 && (-6..=6).contains(&x) && (-6..=6).contains(&y) {
+            LEAVES
+        } else if [x, y, z] == [0, 0, 6] || [x, y, z] == [0, 0, 18] {
+            STONE
+        } else if [x, y, z] == [-1, 0, 2] {
+            PLANT
+        } else if (10..=12).contains(&z) && (-4..=4).contains(&x) && (1..=3).contains(&y) && (x + y + z).rem_euclid(2) == 0 {
+            LEAVES
+        } else {
+            AIR
+        }
+    });
+    let zero = watch_host::faces::origin(&pose);
+    let search_at = |p: &Pose| move |h: &Holed| visible(&region, &shapes, p, h);
+    let all_records = merge(&region, &visible(&region, &shapes, &pose, &Holed::ALL), zero, 0, &Day);
+    let direct_count = merge(&region, &visible(&region, &shapes, &pose, &Holed::NONE), zero, 0, &Day).len();
+    // Lock radius at 24.0 looking away, then turn to pose so radius stays 24.0 and limit forces through-hole cut.
+    let away = Pose { yaw: 180.0, ..pose };
+    let mut leaves = Leaves::default();
+    let found_away = search_at(&away)(&leaves.holed(leaves.first(away.eye)));
+    within(&region, &shapes, found_away, search_at(&away), &away, 0, &Day, LIMIT, &mut leaves);
+
+    let limit = all_records.len() - 1;
+    assert!(limit > direct_count);
+    let found = search_at(&pose)(&leaves.holed(leaves.first(pose.eye)));
+    let (records, cut) = within(&region, &shapes, found, search_at(&pose), &pose, 0, &Day, limit, &mut leaves);
+    assert!(records.len() <= limit);
+    assert_eq!(cut.leaves, 24.0);
+    assert!(cut.behind_leaves > 0 && cut.plants == 0 && cut.radius == 24.0 && cut.records == 0, "through-leaf faces drop before plants/radius/records: {cut:?}");
+    let near_stone_z = (6 - zero[2]) * 16;
+    let far_stone_z = (18 - zero[2]) * 16;
+    assert!(records.iter().any(|r| r.direction == 2 && r.at[1] == near_stone_z), "near stone behind leaf holes stays");
+    assert!(!records.iter().any(|r| r.direction == 2 && r.at[1] == far_stone_z), "farthest stone behind leaf holes drops first");
+
+    // When the eye moves, radius drops to 8.0 BEFORE dropping faces behind near leaf holes.
+    let moved = Pose { eye: [pose.eye[0], pose.eye[1], pose.eye[2] + 0.2], ..pose };
+    let at_8 = merge(&region, &visible(&region, &shapes, &moved, &Holed { radius: 8.0, kept: None }), watch_host::faces::origin(&moved), 0, &Day).len();
+    assert!(at_8 < all_records.len(), "far leaf cluster at z=10..12 makes R=24 larger than R=8");
+    let found_m = search_at(&moved)(&leaves.holed(leaves.first(moved.eye)));
+    let (records_m, cut_m) = within(&region, &shapes, found_m, search_at(&moved), &moved, 0, &Day, at_8, &mut leaves);
+    assert!(records_m.len() <= at_8);
+    assert_eq!((cut_m.leaves, cut_m.behind_leaves, cut_m.plants), (8.0, 0, 0), "moving eye shrinks radius down to 8 before dropping through-hole faces: {cut_m:?}");
 }

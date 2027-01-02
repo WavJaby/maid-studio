@@ -244,9 +244,9 @@ pub fn river_step1(pic_dir: &str, scene_path: &str) {
         let zero = origin(&pose);
         let search = |holed: &Holed| kinds.seen(&place.region, &pose, holed);
         let mut leaves = Leaves::default();
-        let found = search(&leaves.holed(leaves.first()));
+        let found = search(&leaves.holed(leaves.first(pose.eye)));
         let (records, cut) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
-        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(4);
+        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(faces::LEAF_RADII.len() - 1);
         let mut seen = search(&Leaves::default().holed(step));
         seen.retain(|s| s.distance <= cut.radius);
         let (water_seen, back_seen): (Vec<Seen>, Vec<Seen>) = seen.into_iter().partition(|s| s.face.template == water_t);
@@ -415,9 +415,9 @@ pub fn w2i_step1(dir: &str) {
 
         let mut leaves = Leaves::default();
         let search = |h: &Holed| kinds.seen(&place.region, &pose, h);
-        let found = search(&leaves.holed(leaves.first()));
+        let found = search(&leaves.holed(leaves.first(pose.eye)));
         let (_, cut) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
-        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(4);
+        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(faces::LEAF_RADII.len() - 1);
         let mut seen = search(&Leaves::default().holed(step));
         seen.retain(|s| s.distance <= cut.radius);
         let (infos, pic) = unmerged_draw(kinds, &w.scene.sprites, &place, &seen, zero, &pose);
@@ -741,9 +741,9 @@ pub fn compare(river_scene: &str, w2m_dir: &str, w2i_dir: &str, biome_tints_path
         let zero = origin(&pose);
         let search = |holed: &Holed| kinds.seen(&place.region, &pose, holed);
         let mut leaves = Leaves::default();
-        let found = search(&leaves.holed(leaves.first()));
+        let found = search(&leaves.holed(leaves.first(pose.eye)));
         let (records, cut) = within(&place.region, &kinds.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
-        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(4);
+        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(faces::LEAF_RADII.len() - 1);
         let mut seen = search(&Leaves::default().holed(step));
         seen.retain(|s| s.distance <= cut.radius);
         let water_seen: Vec<Seen> = seen.into_iter().filter(|s| s.face.template == water_t).collect();
@@ -912,9 +912,9 @@ pub fn compare(river_scene: &str, w2m_dir: &str, w2i_dir: &str, biome_tints_path
 
         let mut leaves = Leaves::default();
         let search = |h: &Holed| sk.seen(&place.region, &pose, h);
-        let found = search(&leaves.holed(leaves.first()));
+        let found = search(&leaves.holed(leaves.first(pose.eye)));
         let (_, cut) = within(&place.region, &sk.shapes, found, search, &pose, place.dark, &place, LIMIT, &mut leaves);
-        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(4);
+        let step = faces::LEAF_RADII.iter().position(|&r| r == cut.leaves).unwrap_or(faces::LEAF_RADII.len() - 1);
         let mut seen = search(&Leaves::default().holed(step));
         seen.retain(|s| s.distance <= cut.radius);
 
